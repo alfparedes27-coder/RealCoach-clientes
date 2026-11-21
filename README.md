@@ -1,0 +1,56 @@
+# Real Coach
+
+App propia para programar entrenamientos a clientes a distancia (reemplazo de TrueCoach).
+
+- **Entrenador (tú):** lista de clientes, calendario-parrilla por semanas, editor de entrenamientos
+  (ejercicios A, B, C con superseries A1/A2, circuitos AMRAP/EMOM, series, reps, peso, tempo, descanso,
+  indicaciones), video de YouTube por ejercicio, copiar/pegar entrenamientos y semanas entre clientes,
+  biblioteca de ejercicios y actividad de tus clientes.
+- **Cliente:** ve su entrenamiento de hoy y los próximos, toca para ver el video, anota lo que hizo
+  (se guarda solo), ve lo que hizo antes en ese ejercicio y marca "Terminé".
+
+Costo: $0 (GitHub Pages + plan gratuito de Supabase).
+
+## Estructura
+
+| Carpeta | Qué es |
+|---|---|
+| `web/` | La app (HTML, CSS y JavaScript, sin compilación) |
+| `web/config.js` | Aquí van la URL y la clave pública de Supabase |
+| `supabase/schema.sql` | Crea la base de datos y las reglas de seguridad |
+| `.github/workflows/deploy.yml` | Publica `web/` en GitHub Pages en cada cambio |
+
+Mientras `config.js` esté vacío, la app funciona en **modo demo** (datos de ejemplo guardados solo en el
+dispositivo).
+
+## Puesta en marcha (una sola vez)
+
+1. **Publicación:** GitHub → este repositorio → Settings → Pages → Source: **GitHub Actions**.
+   Luego en la pestaña Actions, abre "Publicar Real Coach" → **Re-run jobs** (o espera al próximo cambio).
+   El enlace de la app aparece en Settings → Pages.
+2. **Supabase:** crea un proyecto en supabase.com.
+3. **Tu usuario primero:** Authentication → Users → **Add user** → Create new user, con tu correo y una
+   contraseña, marcando **Auto Confirm User**. *El primer usuario queda como entrenador.*
+4. **Base de datos:** SQL Editor → New query → pega todo `supabase/schema.sql` → **Run**.
+5. **Correos de confirmación:** Authentication → Sign In / Providers → Email → desactiva
+   **Confirm email** (así puedes crear clientes desde la app sin que Supabase envíe correos).
+6. **Claves:** Project Settings → API (o "Data API" / "API Keys") → copia la **Project URL** y la clave
+   **anon public** (o **Publishable key**) en `web/config.js`. Nunca uses la clave `service_role` / secret.
+
+## Agregar clientes
+
+En la app: **Clientes → + Agregar cliente** (nombre, correo, contraseña). Te arma un mensaje listo para
+enviar por WhatsApp con el enlace y los datos de acceso. El cliente entra una vez y queda conectado; en
+el celular puede usar "Agregar a pantalla de inicio" para tenerla como app.
+
+Cambiar la contraseña de un cliente: Supabase → Authentication → Users → el usuario → Reset password / Update.
+
+## Seguridad
+
+Cada cliente solo puede ver sus propios entrenamientos y solo puede escribir sus resultados y
+comentarios; no puede cambiar lo que programaste. El entrenador ve y edita todo.
+
+## Respaldo
+
+Supabase → Database → Backups, o desde SQL Editor exporta las tablas `workouts`, `exercises` y
+`profiles` a CSV.

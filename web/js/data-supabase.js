@@ -1,0 +1,100 @@
+// Conexión real con Supabase (se usa cuando config.js tiene la URL y la clave).
+const LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+const COLS = ['client_id', 'date', 'position', 'title', 'warmup', 'cooldown', 'items'];
+
+function friendly(error) {
+  const m = (error && (error.message || error.error_description)) || String(error);
+  if (/Invalid login credentials/i.test(m)) return 'Correo o contraseña incorrectos.';
+  if (/Email not confirmed/i.test(m)) return 'Este correo aún no está confirmado. En Supabase desactiva "Confirm email".';
+  if (/rate limit/i.test(m)) return 'Demasiados intentos. Espera unos minutos.';
+  if (/not authorized|sending confirmation/i.test(m)) return 'Supabase intentó enviar un correo de confirmación. Desactiva "Confirm email" en Authentication → Sign In / Providers → Email.';
+  if (/already registered|already been registered/i.test(m)) return 'Ya existe un usuario con ese correo.';
+  if (/Password should be/i.test(m)) return 'La contraseña debe tener al menos 6 caracteres.';
+  if (/Failed to fetch|NetworkError/i.test(m)) return 'Sin conexión a internet. Revisa tu señal e intenta de nuevo.';
+  return m;
+}
+const check = ({ data, error }) => { if (error) throw new Error(friendly(error)); return data; };
+
+export async function createSupabaseStore(url, key) {
+  const { createClient } = await import(LIB);
+  const sb = createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'realcoach-auth' } });
+
+  return {
+    mode: 'supabase',
+    async getProfile() {
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session) return null;
+      const { data, error } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+      if (error) throw new Error(friendly(error));
+      if (!data) throw new Error('Tu usuario existe, pero no tiene perfil. ¿Ya ejecutaste el archivo schema.sql en Supabase?');
+      return data;
+    },
+    async signIn(email, password) {
+      check(await sb.auth.signInWithPassword({ email: email.trim(), password }));
+      return this.getProfile();
+    },
+    async signOut() { await sb.auth.signOut(); },
+
+    async listClients() {
+      return check(await sb.from('profiles').select('*').eq('role', 'client').order('full_name'));
+    },
+    async updateProfile(id, patch) {
+      return check(await sb.from('profiles').update(patch).eq('id', id).select().single());
+    },
+    // Crea la cuenta del cliente sin cerrar tu sesión (usa una conexión aparte).
+    async addClient({ full_name, email, password }) {
+      const tmp = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'realcoach-signup' } });
+      const data = check(await tmp.auth.signUp({ email: email.trim(), password, options: { data: { full_name } } }));
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) throw new Error('Ya existe un usuario con ese correo.');
+      if (!data.session) throw new Error('La cuenta quedó pendiente de confirmar por correo. En Supabase desactiva "Confirm email" (Authentication → Sign In / Providers → Email) y confirma este usuario en Authentication → Users.');
+      await tmp.auth.signOut();
+      // El perfil lo crea la base de datos; le ponemos el nombre por si acaso.
+      const id = data.user.id;
+      await sb.from('profiles').update({ full_name }).eq('id', id);
+      return { id, email, full_name, role: 'client', active: true };
+    },
+
+    async listExercises() { return check(await sb.from('exercises').select('*').order('name')); },
+    async saveExercise(ex) {
+      const row = { name: ex.name.trim(), video_url: ex.video_url || null, notes: ex.notes || null };
+      try {
+        if (ex.id) return check(await sb.from('exercises').update(row).eq('id', ex.id).select().single());
+        return check(await sb.from('exercises').insert(row).select().single());
+      } catch (e) {
+        if (/duplicate key|unique/i.test(e.message)) throw new Error('Ya tienes un ejercicio con ese nombre.');
+        throw e;
+      }
+    },
+    async deleteExercise(id) { check(await sb.from('exercises').delete().eq('id', id)); },
+
+    async listWorkouts(clientId, from, to) {
+      let q = sb.from('workouts').select('*').eq('client_id', clientId);
+      if (from) q = q.gte('date', from);
+      if (to) q = q.lte('date', to);
+      return check(await q.order('date').order('position'));
+    },
+    async getWorkout(id) { return check(await sb.from('workouts').select('*').eq('id', id).maybeSingle()); },
+    async saveWorkout(w) {
+      const row = {};
+      for (const c of COLS) if (c in w) row[c] = w[c];
+      row.updated_at = new Date().toISOString();
+      if (w.id) return check(await sb.from('workouts').update(row).eq('id', w.id).select().single());
+      return check(await sb.from('workouts').insert(row).select().single());
+    },
+    async saveWorkouts(list) {
+      const rows = list.map((w) => { const r = {}; for (const c of COLS) if (c in w) r[c] = w[c]; return r; });
+      return check(await sb.from('workouts').insert(rows).select());
+    },
+    async deleteWorkout(id) { check(await sb.from('workouts').delete().eq('id', id)); },
+    async logWorkout(id, results, comment, completed) {
+      return check(await sb.rpc('log_workout', { p_workout_id: id, p_results: results, p_comment: comment, p_completed: completed }));
+    },
+    async recentCompleted(limit = 40) {
+      return check(await sb.from('workouts').select('*').not('completed_at', 'is', null).order('completed_at', { ascending: false }).limit(limit));
+    },
+    async workoutsBetween(from, to) {
+      return check(await sb.from('workouts').select('*').gte('date', from).lte('date', to).order('date'));
+    },
+  };
+}
