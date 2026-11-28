@@ -10,5 +10,5 @@
 //  NUNCA pongas aquí la clave "service_role".
 //  Mientras estén vacíos, la app funciona en MODO DEMO.
 // =====================================================================
-export const SUPABASE_URL = '';
-export const SUPABASE_ANON_KEY = '';
+export const SUPABASE_URL = 'https://iugerzuikpxqrfmxdycl.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_-aLRSfykJ1N5gedCJt-unQ_7VJcq_rC';
