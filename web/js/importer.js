@@ -106,9 +106,14 @@ export async function renderImporter(ctx, view) {
     if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
       try { const ex = parseExercises(JSON.parse(trimmed)); if (ex.length) { state.exercises = ex; return; } } catch { /* no es JSON */ }
     }
-    const p = parseTrueCoach(text);
-    if (p && p.workouts.length) { state.files = state.files.filter((f) => f.client !== p.client); state.files.push(p); return; }
-    toast(`No reconocí el formato de ${name}`, 'err');
+    // Un archivo puede traer varios "Workout Log" seguidos (uno por cliente).
+    const parts = String(text).replace(/\r\n?/g, '\n').split(/(?=^Workout Log:)/m).filter((x) => /^Workout Log:/.test(x));
+    let ok = 0;
+    for (const part of parts) {
+      const p = parseTrueCoach(part);
+      if (p && p.workouts.length) { state.files = state.files.filter((f) => f.client !== p.client); state.files.push(p); ok++; }
+    }
+    if (!ok) toast(`No reconocí el formato de ${name}`, 'err');
   };
   const refresh = async () => {
     const clients = await ctx.store.listClients();
