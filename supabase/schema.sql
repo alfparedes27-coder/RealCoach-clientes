@@ -434,3 +434,25 @@ create policy "client photos delete" on storage.objects
 -- Las funciones de los disparadores no se pueden llamar desde la app.
 revoke all on function public.comments_set_author() from public, anon, authenticated;
 revoke all on function public.handle_new_user() from public, anon, authenticated;
+
+-- =====================================================================
+--  VERSIÓN 3 — clientes sin acceso e importación desde TrueCoach
+-- =====================================================================
+alter table public.profiles drop constraint if exists profiles_id_fkey;
+alter table public.profiles alter column id set default gen_random_uuid();
+alter table public.profiles add column if not exists has_access boolean not null default true;
+alter table public.profiles add column if not exists source text;
+
+drop policy if exists profiles_insert on public.profiles;
+create policy profiles_insert on public.profiles
+  for insert to authenticated
+  with check (public.is_coach() and role = 'client' and has_access = false);
+
+alter table public.exercises add column if not exists muscles text[] not null default '{}';
+
+alter table public.workouts add column if not exists source_ref text;
+create unique index if not exists workouts_source_ref on public.workouts (source_ref);
+
+create or replace function public.ping()
+returns integer language sql stable security invoker set search_path = public as $$ select 1 $$;
+grant execute on function public.ping() to anon, authenticated;

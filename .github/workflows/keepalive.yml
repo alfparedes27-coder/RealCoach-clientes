@@ -19,6 +19,6 @@ jobs:
         run: |
           URL=$(grep -oE "https://[a-z0-9]+\.supabase\.co" web/config.js | head -1)
           KEY=$(grep -oE "sb_publishable_[A-Za-z0-9_-]+" web/config.js | head -1)
-          code=$(curl -s -o /dev/null -w "%{http_code}" "$URL/rest/v1/exercises?select=id&limit=1" -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$URL/rest/v1/rpc/ping" -H "apikey: $KEY" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d "{}")
           echo "Respuesta de Supabase: $code"
-          test "$code" -lt 500
+          test "$code" -eq 200
