@@ -1,7 +1,8 @@
 // Conexión real con Supabase (se usa cuando config.js tiene la URL y la clave).
 const LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 
-const COLS = ['client_id', 'date', 'position', 'title', 'warmup', 'cooldown', 'items'];
+const COLS = ['client_id', 'date', 'position', 'title', 'warmup', 'cooldown', 'items', 'kind', 'notes'];
+const PHOTOS = 'client-photos';
 
 function friendly(error) {
   const m = (error && (error.message || error.error_description)) || String(error);
@@ -95,6 +96,46 @@ export async function createSupabaseStore(url, key) {
     },
     async workoutsBetween(from, to) {
       return check(await sb.from('workouts').select('*').gte('date', from).lte('date', to).order('date'));
+    },
+    // Hecho / faltó (con motivo) / sin registrar.
+    async setStatus(id, status, reason = null) {
+      return check(await sb.rpc('set_workout_status', { p_workout_id: id, p_status: status, p_reason: reason }));
+    },
+
+    // ---------- Comentarios ----------
+    async listComments(workoutIds) {
+      if (!workoutIds.length) return [];
+      return check(await sb.from('comments').select('*').in('workout_id', workoutIds).order('created_at'));
+    },
+    async listClientComments(clientId, limit = 300) {
+      return check(await sb.from('comments').select('*, workouts!inner(client_id, date, title, items)')
+        .eq('workouts.client_id', clientId).order('created_at', { ascending: false }).limit(limit));
+    },
+    async addComment({ workout_id, item_id = null, body }) {
+      return check(await sb.from('comments').insert({ workout_id, item_id, body: body.trim() }).select().single());
+    },
+    async deleteComment(id) { check(await sb.from('comments').delete().eq('id', id)); },
+
+    // ---------- Fotos del equipo ----------
+    async listPhotos(clientId) {
+      const rows = check(await sb.from('client_photos').select('*').eq('client_id', clientId).order('created_at', { ascending: false }));
+      if (!rows.length) return rows;
+      const { data } = await sb.storage.from(PHOTOS).createSignedUrls(rows.map((r) => r.path), 3600);
+      const urls = new Map((data || []).map((d) => [d.path, d.signedUrl]));
+      return rows.map((r) => ({ ...r, url: urls.get(r.path) || null }));
+    },
+    async uploadPhoto(clientId, blob, caption) {
+      const path = `${clientId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+      const up = await sb.storage.from(PHOTOS).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+      if (up.error) throw new Error(friendly(up.error));
+      try {
+        return check(await sb.from('client_photos').insert({ client_id: clientId, path, caption: caption || null }).select().single());
+      } catch (e) { await sb.storage.from(PHOTOS).remove([path]); throw e; }
+    },
+    async updatePhoto(id, caption) { return check(await sb.from('client_photos').update({ caption }).eq('id', id).select().single()); },
+    async deletePhoto(photo) {
+      check(await sb.from('client_photos').delete().eq('id', photo.id));
+      await sb.storage.from(PHOTOS).remove([photo.path]);
     },
   };
 }

@@ -2,8 +2,8 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 import { esc, toast } from './util.js';
 import { createDemoStore } from './data-demo.js';
-import { renderClients, renderClientCalendar, renderLibrary, renderActivity } from './coach.js';
-import { renderClientHome, renderClientHistory, renderClientWorkout } from './client.js';
+import { renderClients, renderClientArea, renderLibrary, renderActivity } from './coach.js';
+import { renderClientHome, renderClientHistory, renderClientWorkout, renderClientPhotos } from './client.js';
 
 const app = document.getElementById('app');
 const ctx = { store: null, profile: null, cache: {}, rerender: () => route() };
@@ -45,13 +45,14 @@ async function route() {
   const { parts, params } = parseHash();
   try {
     if (ctx.profile.role === 'coach') {
-      if (parts[0] === 'cliente' && parts[1]) await renderClientCalendar(ctx, view, parts[1], params);
+      if (parts[0] === 'cliente' && parts[1]) await renderClientArea(ctx, view, parts[1], parts[2] || '', params);
       else if (parts[0] === 'biblioteca') await renderLibrary(ctx, view);
       else if (parts[0] === 'actividad') await renderActivity(ctx, view);
       else await renderClients(ctx, view);
     } else {
       if (parts[0] === 'entreno' && parts[1]) await renderClientWorkout(ctx, view, parts[1]);
       else if (parts[0] === 'historial') await renderClientHistory(ctx, view);
+      else if (parts[0] === 'fotos') await renderClientPhotos(ctx, view);
       else await renderClientHome(ctx, view);
     }
   } catch (err) {

@@ -2,7 +2,7 @@
 // Se usa automáticamente mientras config.js no tenga los datos de Supabase.
 import { uid, today, addDays } from './util.js';
 
-const KEY = 'realcoach-demo-v2';
+const KEY = 'realcoach-demo-v3';
 const SESSION = 'realcoach-demo-session';
 
 function seed() {
@@ -10,72 +10,112 @@ function seed() {
   const maria = { id: 'c-maria', email: 'maria@demo', full_name: 'María López', role: 'client', active: true };
   const jorge = { id: 'c-jorge', email: 'jorge@demo', full_name: 'Jorge Andrade', role: 'client', active: true };
   const rosa = { id: 'c-rosa', email: 'rosa@demo', full_name: 'Rosa Vera', role: 'client', active: true };
-  const names = ['Sentadilla goblet', 'Flexiones de pecho', 'Peso muerto rumano', 'Remo con mancuerna', 'Press militar',
-    'Zancadas caminando', 'Hip thrust', 'Plancha frontal', 'Dead bug', 'Swing con kettlebell', 'Jalón al pecho',
-    'Elevaciones laterales', 'Curl de bíceps', 'Puente de glúteo', 'Bicicleta estática'];
-  const videos = { 'Sentadilla goblet': 'https://www.youtube.com/watch?v=XzQ_qk0axb4', 'Flexiones de pecho': 'https://www.youtube.com/watch?v=6ESbV8JEbBc' };
+  const videos = {
+    'DB Front Squat': 'https://www.youtube.com/watch?v=sM83jsV68tg',
+    'Sentadilla goblet': 'https://www.youtube.com/watch?v=XzQ_qk0axb4',
+    'Flexiones de pecho': 'https://www.youtube.com/watch?v=6ESbV8JEbBc',
+    'Romanian Deadlift': 'https://www.youtube.com/watch?v=LURGDIX3adY',
+  };
+  const names = ['DB Front Squat', 'BB Bench Press', 'DB Walking Lunge', 'DB Incline Press', 'Chin Up Weighted', 'BB Bicep Curl',
+    'DB 1Arm Row', 'DB Hammer Curl', 'Romanian Deadlift', 'Sentadilla goblet', 'Flexiones de pecho', 'Plancha frontal',
+    'Crunch Roll ups', 'Side Crunches', 'Band Pull apart', 'SB Lat Stretch'];
   const exercises = names.map((n) => ({ id: uid(), name: n, video_url: videos[n] || '', notes: '' }));
-  const V = (n) => videos[n] || '';
-  const ex = (name, sets, reps, extra = {}) => ({ id: uid(), kind: 'exercise', name, video_url: V(name), sets, reps, load: '', tempo: '', rest: '', notes: '', linked: false, ...extra });
+  const ex = (name, rx, extra = {}) => ({ id: uid(), kind: 'exercise', name, video_url: videos[name] || '', rx, linked: false, ...extra });
+  const circ = (name, rx) => ({ id: uid(), kind: 'circuit', name, video_url: '', rx, linked: false });
 
-  const lower = () => [
-    ex('Sentadilla goblet', '3', '10', { load: '16 kg', tempo: '3010', rest: '90 s', notes: 'Baja controlado, pecho arriba.' }),
-    ex('Peso muerto rumano', '3', '10', { load: '2 × 12 kg', rest: '60 s', linked: true }),
-    ex('Puente de glúteo', '3', '15', { rest: '60 s' }),
-    { id: uid(), kind: 'circuit', name: 'Final: 3 rondas', notes: '10 swings con kettlebell\n20 s plancha frontal\nDescanso 60 s entre rondas', video_url: '', linked: false },
+  const quads = () => [
+    ex('DB Front Squat', '4 sets x 10 reps\npausa de medio segundo abajo en cada rep', { linked: true }),
+    ex('BB Bench Press', '3 sets\n12 reps\n10 reps\n8 reps\npeso ascendente en cada set'),
+    ex('DB Walking Lunge', '4 sets x 10 reps / pierna', { linked: true }),
+    ex('DB Incline Press', '4 sets x 10 reps'),
+    ex('Crunch Roll ups', '3 sets x 20 reps', { linked: true }),
+    ex('Side Crunches', '3 sets x 20 reps / lado'),
   ];
-  const upper = () => [
-    ex('Flexiones de pecho', '3', '8-12', { rest: '60 s', notes: 'Si cuesta, apoya las manos en un banco.' }),
-    ex('Remo con mancuerna', '3', '10 c/lado', { load: '12 kg', linked: true }),
-    ex('Press militar', '3', '10', { load: '2 × 8 kg' }),
-    ex('Dead bug', '2', '10 c/lado', { tempo: 'lento' }),
+  const back = () => [
+    ex('Chin Up Weighted', '4 sets\n8 reps sin peso\n8 @10lbs\n6 reps @20lbs\n3 reps @45lbs', { linked: true }),
+    ex('BB Bicep Curl', '4 sets x 10 reps'),
+    ex('DB 1Arm Row', '4 sets x 12 reps / lado', { linked: true }),
+    ex('DB Hammer Curl', '4 sets x 10 reps'),
+  ];
+  const mobility = () => [
+    ex('Band Pull apart', '2 sets x 10 reps', { linked: true }),
+    ex('SB Lat Stretch', '2 sets x 30 seg cada lado x 2 veces'),
+  ];
+  const metcon = () => [
+    circ('Circuito A', '10 DB Lateral Lunges To OH Press / lado\n10 Plate Diagonal Chops / lado\n5 Reverse Burpees\nPoner un timer en 20 min y hacer la mayor cantidad de rounds posibles'),
   ];
   const w = (client, date, title, items, extra = {}) => ({
-    id: uid(), client_id: client, date, position: 0, title, warmup: '5 min bicicleta suave\n10 sentadillas sin peso\n10 círculos de brazos',
-    cooldown: 'Estiramientos 5 min', items, results: {}, client_comment: '', completed_at: null, ...extra,
+    id: uid(), client_id: client, date, position: 0, kind: 'workout', title, notes: '', warmup: '', cooldown: '',
+    items, results: {}, client_comment: '', completed_at: null, missed_at: null, missed_reason: null, ...extra,
   });
+  const ago = (d) => new Date(Date.now() - d * 86400000).toISOString();
 
   const workouts = [];
+  const comments = [];
+  const t = today();
   for (const c of [maria, jorge, rosa]) {
-    const t = today();
-    const pastL = w(c.id, addDays(t, -7), 'Pierna y glúteo', lower());
-    pastL.results = { [pastL.items[0].id]: { text: '10, 10, 9 con 14 kg' }, [pastL.items[1].id]: { text: '3×10 con 10 kg' } };
-    pastL.completed_at = new Date(Date.now() - 7 * 86400000).toISOString();
-    pastL.client_comment = 'Me costó la última serie de sentadilla.';
-    workouts.push(pastL);
-    const pastU = w(c.id, addDays(t, -5), 'Tren superior', upper());
-    if (c.id !== 'c-jorge') { pastU.completed_at = new Date(Date.now() - 5 * 86400000).toISOString(); pastU.client_comment = c.id === 'c-maria' ? 'Todo bien 💪' : ''; }
-    workouts.push(pastU);
-    workouts.push(w(c.id, addDays(t, -2), 'Cuerpo completo', [...lower().slice(0, 2), ...upper().slice(0, 2)], c.id === 'c-rosa' ? {} : { completed_at: new Date(Date.now() - 2 * 86400000).toISOString() }));
-    workouts.push(w(c.id, t, 'Pierna y glúteo', lower()));
-    workouts.push(w(c.id, addDays(t, 2), 'Tren superior', upper()));
-    workouts.push(w(c.id, addDays(t, 4), 'Cuerpo completo', [...lower().slice(0, 2), ...upper().slice(0, 2)]));
+    // 6 semanas de historial con algo de todo, para que el cumplimiento tenga datos.
+    for (let wk = 6; wk >= 1; wk--) {
+      const base = addDays(t, -wk * 7);
+      const a = w(c.id, base, 'Quads / Chest Day', quads());
+      const b = w(c.id, addDays(base, 2), 'Back / Biceps', back());
+      const d = w(c.id, addDays(base, 4), 'Functional Deload', metcon());
+      const r = (wk + c.id.length) % 4;
+      a.completed_at = ago(wk * 7);
+      if (r === 0) { b.missed_at = ago(wk * 7 - 2); b.missed_reason = 'Trabajo'; } else b.completed_at = ago(wk * 7 - 2);
+      if (r === 1) { d.missed_at = ago(wk * 7 - 4); d.missed_reason = 'Viaje'; } else if (r !== 2) d.completed_at = ago(wk * 7 - 4);
+      workouts.push(a, b, d, w(c.id, addDays(base, 6), 'Rest day', [], { kind: 'rest', notes: '' }));
+    }
+    const thisWeek = addDays(t, -((new Date().getDay() + 6) % 7));
+    const m1 = w(c.id, thisWeek, 'Mobility / Stretch 1', mobility(), {
+      notes: 'En esta segunda semana vamos a agregar un set a todos los ejercicios A1 y A2.',
+    });
+    if (thisWeek < t) m1.completed_at = ago(1);
+    workouts.push(m1);
+    const q = w(c.id, t, 'Quads / Chest Day', quads());
+    workouts.push(q);
+    workouts.push(w(c.id, addDays(t, 1), 'Back / Biceps', back()));
+    workouts.push(w(c.id, addDays(t, 2), 'Mobility / Stretch 2', mobility()));
+    workouts.push(w(c.id, addDays(t, 3), 'Functional Deload', metcon()));
+    workouts.push(w(c.id, addDays(t, 5), 'Rest day', [], { kind: 'rest' }));
+    const last = workouts.filter((x) => x.client_id === c.id && x.completed_at && x.kind === 'workout').slice(-1)[0];
+    if (last) {
+      last.results = { [last.items[0].id]: { text: '10, 10, 9 con 14 kg' } };
+      comments.push({ id: uid(), workout_id: last.id, item_id: last.items[0].id, author_id: c.id, author_role: 'client', body: 'La última serie me costó bastante.', created_at: ago(2) });
+      comments.push({ id: uid(), workout_id: last.id, item_id: null, author_id: c.id, author_role: 'client', body: 'En mi gimnasio no había banco inclinado, lo hice plano.', created_at: ago(2) });
+      comments.push({ id: uid(), workout_id: last.id, item_id: null, author_id: 'coach-demo', author_role: 'coach', body: 'Perfecto, la próxima semana lo cambiamos.', created_at: ago(1) });
+    }
   }
-  return { profiles: [coach, maria, jorge, rosa], exercises, workouts };
+  return { profiles: [coach, maria, jorge, rosa], exercises, workouts, comments, photos: [] };
 }
 
 export function createDemoStore() {
   let db;
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { db = null; }
   if (!db || !db.profiles) { db = seed(); }
+  db.comments = db.comments || []; db.photos = db.photos || [];
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* sin almacenamiento */ } };
   save();
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const sortW = (a, b) => (a.date === b.date ? (a.position || 0) - (b.position || 0) : a.date < b.date ? -1 : 1);
+  let me = null;
+  const who = () => { if (me) return me; let id; try { id = localStorage.getItem(SESSION); } catch { id = null; } return db.profiles.find((x) => x.id === id) || db.profiles[0]; };
 
   return {
     mode: 'demo',
     async getProfile() {
       let id; try { id = localStorage.getItem(SESSION); } catch { id = null; }
       const p = db.profiles.find((x) => x.id === id);
+      me = p || null;
       return p ? clone(p) : null;
     },
     async signIn(email) {
       const p = db.profiles.find((x) => x.email === email) || db.profiles[0];
       try { localStorage.setItem(SESSION, p.id); } catch { /* */ }
+      me = p;
       return clone(p);
     },
-    async signOut() { try { localStorage.removeItem(SESSION); } catch { /* */ } },
+    async signOut() { me = null; try { localStorage.removeItem(SESSION); } catch { /* */ } },
     demoUsers() { return clone(db.profiles); },
     resetDemo() { db = seed(); save(); },
 
@@ -102,22 +142,58 @@ export function createDemoStore() {
     },
     async getWorkout(id) { const w = db.workouts.find((x) => x.id === id); return w ? clone(w) : null; },
     async saveWorkout(w) {
-      const row = { ...w, updated_at: new Date().toISOString() };
-      if (row.id && db.workouts.some((x) => x.id === row.id)) { Object.assign(db.workouts.find((x) => x.id === row.id), row); }
-      else { row.id = uid(); row.results = row.results || {}; row.completed_at = null; row.client_comment = ''; db.workouts.push(row); }
-      save(); return clone(row);
+      const { completed_at, missed_at, missed_reason, results, client_comment, ...rest } = w;
+      const row = { ...rest, updated_at: new Date().toISOString() };
+      const cur = row.id && db.workouts.find((x) => x.id === row.id);
+      if (cur) { Object.assign(cur, row); save(); return clone(cur); }
+      const nw = { kind: 'workout', notes: '', ...row, id: uid(), results: {}, completed_at: null, missed_at: null, missed_reason: null, client_comment: '' };
+      db.workouts.push(nw); save(); return clone(nw);
     },
     async saveWorkouts(list) { const out = []; for (const w of list) out.push(await this.saveWorkout(w)); return out; },
-    async deleteWorkout(id) { db.workouts = db.workouts.filter((x) => x.id !== id); save(); },
+    async deleteWorkout(id) { db.workouts = db.workouts.filter((x) => x.id !== id); db.comments = db.comments.filter((c) => c.workout_id !== id); save(); },
     async logWorkout(id, results, comment, completed) {
       const w = db.workouts.find((x) => x.id === id);
       w.results = results; w.client_comment = comment;
       w.completed_at = completed ? (w.completed_at || new Date().toISOString()) : null;
+      if (completed) { w.missed_at = null; w.missed_reason = null; }
+      save(); return clone(w);
+    },
+    async setStatus(id, status, reason = null) {
+      const w = db.workouts.find((x) => x.id === id);
+      const now = new Date().toISOString();
+      w.completed_at = status === 'done' ? (w.completed_at || now) : null;
+      w.missed_at = status === 'missed' ? (w.missed_at || now) : null;
+      w.missed_reason = status === 'missed' ? (reason || null) : null;
       save(); return clone(w);
     },
     async recentCompleted(limit = 40) {
       return clone(db.workouts.filter((w) => w.completed_at)).sort((a, b) => (a.completed_at < b.completed_at ? 1 : -1)).slice(0, limit);
     },
     async workoutsBetween(from, to) { return clone(db.workouts.filter((w) => w.date >= from && w.date <= to)).sort(sortW); },
+
+    async listComments(ids) { const s = new Set(ids); return clone(db.comments.filter((c) => s.has(c.workout_id))).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)); },
+    async listClientComments(clientId) {
+      const ws = new Map(db.workouts.filter((w) => w.client_id === clientId).map((w) => [w.id, w]));
+      return clone(db.comments.filter((c) => ws.has(c.workout_id)).map((c) => {
+        const w = ws.get(c.workout_id); return { ...c, workouts: { client_id: w.client_id, date: w.date, title: w.title, items: w.items } };
+      })).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    },
+    async addComment({ workout_id, item_id = null, body }) {
+      const u = who();
+      const c = { id: uid(), workout_id, item_id, author_id: u.id, author_role: u.role, body: body.trim(), created_at: new Date().toISOString() };
+      db.comments.push(c); save(); return clone(c);
+    },
+    async deleteComment(id) { db.comments = db.comments.filter((c) => c.id !== id); save(); },
+
+    async listPhotos(clientId) { return clone(db.photos.filter((p) => p.client_id === clientId)).sort((a, b) => (a.created_at < b.created_at ? 1 : -1)); },
+    async uploadPhoto(clientId, blob, caption) {
+      const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+      const p = { id: uid(), client_id: clientId, path: 'demo', url, caption: caption || '', uploaded_by: who().id, created_at: new Date().toISOString() };
+      db.photos.push(p);
+      try { save(); } catch { /* */ }
+      return clone(p);
+    },
+    async updatePhoto(id, caption) { const p = db.photos.find((x) => x.id === id); p.caption = caption; save(); return clone(p); },
+    async deletePhoto(photo) { db.photos = db.photos.filter((x) => x.id !== photo.id); save(); },
   };
 }

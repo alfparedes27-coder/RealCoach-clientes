@@ -244,3 +244,193 @@ insert into public.exercises (name, video_url) values
   ('Bicicleta estática', null),
   ('Caminata en cinta inclinada', null)
 on conflict ((lower(name))) do nothing;
+
+-- =====================================================================
+--  VERSIÓN 2 — calendario tipo hoja de cálculo, cumplimiento,
+--  comentarios por ejercicio y fotos del equipo del cliente.
+--  (Se puede volver a ejecutar sin romper nada.)
+-- =====================================================================
+
+-- ---------- Entrenamientos: descanso, introducción y "faltó" ----------
+alter table public.workouts add column if not exists kind text not null default 'workout';
+alter table public.workouts drop constraint if exists workouts_kind_check;
+alter table public.workouts add constraint workouts_kind_check check (kind in ('workout', 'rest'));
+alter table public.workouts add column if not exists notes text;           -- texto de introducción
+alter table public.workouts add column if not exists missed_at timestamptz; -- marcado como "faltó"
+alter table public.workouts add column if not exists missed_reason text;
+
+-- Al terminar, se borra un "faltó" anterior.
+create or replace function public.log_workout(
+  p_workout_id uuid,
+  p_results    jsonb,
+  p_comment    text,
+  p_completed  boolean
+)
+returns public.workouts
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  w public.workouts;
+begin
+  update public.workouts
+     set results        = coalesce(p_results, '{}'::jsonb),
+         client_comment = p_comment,
+         completed_at   = case when p_completed then coalesce(completed_at, now()) else null end,
+         missed_at      = case when p_completed then null else missed_at end,
+         missed_reason  = case when p_completed then null else missed_reason end,
+         updated_at     = now()
+   where id = p_workout_id
+     and (client_id = auth.uid() or public.is_coach())
+  returning * into w;
+  if w.id is null then
+    raise exception 'No autorizado';
+  end if;
+  return w;
+end;
+$$;
+
+-- Hecho / faltó / sin registrar. Lo usan el entrenador y el propio cliente.
+create or replace function public.set_workout_status(
+  p_workout_id uuid,
+  p_status     text,
+  p_reason     text default null
+)
+returns public.workouts
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  w public.workouts;
+begin
+  if p_status not in ('done', 'missed', 'clear') then
+    raise exception 'Estado no válido';
+  end if;
+  update public.workouts
+     set completed_at  = case when p_status = 'done' then coalesce(completed_at, now()) else null end,
+         missed_at     = case when p_status = 'missed' then coalesce(missed_at, now()) else null end,
+         missed_reason = case when p_status = 'missed' then nullif(trim(coalesce(p_reason, '')), '') else null end,
+         updated_at    = now()
+   where id = p_workout_id
+     and (client_id = auth.uid() or public.is_coach())
+  returning * into w;
+  if w.id is null then
+    raise exception 'No autorizado';
+  end if;
+  return w;
+end;
+$$;
+revoke all on function public.set_workout_status(uuid, text, text) from public, anon;
+grant execute on function public.set_workout_status(uuid, text, text) to authenticated;
+
+-- ---------- Comentarios (debajo del entrenamiento y de cada ejercicio) ----------
+create table if not exists public.comments (
+  id          uuid primary key default gen_random_uuid(),
+  workout_id  uuid not null references public.workouts(id) on delete cascade,
+  item_id     text,                       -- null = comentario del entrenamiento completo
+  author_id   uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  author_role text not null default 'client',
+  body        text not null check (length(trim(body)) > 0 and length(body) <= 4000),
+  created_at  timestamptz not null default now()
+);
+create index if not exists comments_workout on public.comments (workout_id, created_at);
+
+-- Quién escribe lo decide la base de datos, no la app.
+create or replace function public.comments_set_author()
+returns trigger
+language plpgsql security definer
+set search_path = public
+as $$
+begin
+  new.author_id := auth.uid();
+  new.author_role := coalesce((select role from public.profiles where id = auth.uid()), 'client');
+  new.created_at := now();
+  return new;
+end;
+$$;
+drop trigger if exists comments_author on public.comments;
+create trigger comments_author before insert on public.comments
+  for each row execute function public.comments_set_author();
+
+alter table public.comments enable row level security;
+grant select, insert, delete on public.comments to authenticated;
+revoke all on public.comments from anon;
+
+drop policy if exists comments_select on public.comments;
+create policy comments_select on public.comments
+  for select to authenticated
+  using (exists (select 1 from public.workouts w
+                 where w.id = workout_id and (w.client_id = auth.uid() or public.is_coach())));
+
+drop policy if exists comments_insert on public.comments;
+create policy comments_insert on public.comments
+  for insert to authenticated
+  with check (exists (select 1 from public.workouts w
+                      where w.id = workout_id and (w.client_id = auth.uid() or public.is_coach())));
+
+drop policy if exists comments_delete on public.comments;
+create policy comments_delete on public.comments
+  for delete to authenticated
+  using (author_id = auth.uid() or public.is_coach());
+
+-- ---------- Fotos del equipo / gimnasio del cliente ----------
+create table if not exists public.client_photos (
+  id          uuid primary key default gen_random_uuid(),
+  client_id   uuid not null references public.profiles(id) on delete cascade,
+  path        text not null,
+  caption     text,
+  uploaded_by uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  created_at  timestamptz not null default now()
+);
+create index if not exists client_photos_client on public.client_photos (client_id, created_at desc);
+
+alter table public.client_photos enable row level security;
+grant select, insert, update, delete on public.client_photos to authenticated;
+revoke all on public.client_photos from anon;
+
+drop policy if exists photos_select on public.client_photos;
+create policy photos_select on public.client_photos
+  for select to authenticated
+  using (client_id = auth.uid() or public.is_coach());
+
+drop policy if exists photos_insert on public.client_photos;
+create policy photos_insert on public.client_photos
+  for insert to authenticated
+  with check ((client_id = auth.uid() or public.is_coach()) and uploaded_by = auth.uid());
+
+drop policy if exists photos_update on public.client_photos;
+create policy photos_update on public.client_photos
+  for update to authenticated
+  using (uploaded_by = auth.uid() or public.is_coach())
+  with check (uploaded_by = auth.uid() or public.is_coach());
+
+drop policy if exists photos_delete on public.client_photos;
+create policy photos_delete on public.client_photos
+  for delete to authenticated
+  using (uploaded_by = auth.uid() or public.is_coach());
+
+-- Carpeta privada de archivos: client-photos/<id del cliente>/<archivo>
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('client-photos', 'client-photos', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do nothing;
+
+drop policy if exists "client photos read" on storage.objects;
+create policy "client photos read" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'client-photos'
+         and ((storage.foldername(name))[1] = auth.uid()::text or public.is_coach()));
+
+drop policy if exists "client photos upload" on storage.objects;
+create policy "client photos upload" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'client-photos'
+              and ((storage.foldername(name))[1] = auth.uid()::text or public.is_coach()));
+
+drop policy if exists "client photos delete" on storage.objects;
+create policy "client photos delete" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'client-photos' and (owner = auth.uid() or public.is_coach()));
+
+-- Las funciones de los disparadores no se pueden llamar desde la app.
+revoke all on function public.comments_set_author() from public, anon, authenticated;
+revoke all on function public.handle_new_user() from public, anon, authenticated;

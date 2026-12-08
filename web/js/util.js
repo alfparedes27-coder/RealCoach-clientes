@@ -108,13 +108,64 @@ export function prescription(it) {
 
 export const norm = (s) => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
+// Prescripción en texto libre ("4 sets x 10 reps / pausa abajo").
+// Los entrenamientos antiguos tenían campos separados: se convierten a texto.
+export function itemRx(it) {
+  if (it.rx != null) return it.rx;
+  if (it.kind === 'circuit') return it.notes || '';
+  const lines = [];
+  const p = prescription(it);
+  if (p) lines.push(p);
+  if (it.notes) lines.push(it.notes);
+  return lines.join('\n');
+}
+
+// Lee el número de series del texto: "4 sets x 10", "3 series", "20reps x4sets",
+// "3x10", "x 5 rounds". Devuelve null si no lo encuentra.
+export function parseSets(text) {
+  const t = String(text || '').toLowerCase();
+  if (!t.trim()) return null;
+  const pats = [
+    /(\d+)\s*(?:sets?|series|serie|sers?|rondas?|rounds?|vueltas?)\b/,
+    /x\s*(\d+)\s*(?:sets?|series|rondas?|rounds?|vueltas?)\b/,
+    /^\s*(\d+)\s*[x×]\s*\d+/m,
+  ];
+  for (const p of pats) {
+    const m = t.match(p);
+    if (m) { const n = Number(m[1]); if (n > 0 && n < 100) return n; }
+  }
+  return null;
+}
+
+export const MISS_REASONS = ['Viaje', 'Enfermedad', 'Trabajo', 'Lesión o dolor', 'Sin motivo'];
+
 // Estado de un entrenamiento para mostrar etiquetas de color.
 export function workoutStatus(w) {
-  if (w.completed_at) return { key: 'done', text: 'Completado' };
+  if (w.kind === 'rest') return { key: 'rest', text: 'Descanso' };
+  if (w.completed_at) return { key: 'done', text: 'Hecho' };
+  if (w.missed_at) return { key: 'missed', text: 'Faltó' };
   const d = daysBetween(today(), w.date);
-  if (d < 0) return { key: 'missed', text: 'No registrado' };
+  if (d < 0) return { key: 'unlogged', text: 'Sin registrar' };
   if (d === 0) return { key: 'today', text: 'Hoy' };
   return { key: 'pending', text: 'Pendiente' };
+}
+
+// Achica una foto en el navegador antes de subirla (máx. 1600 px, JPEG).
+export function compressImage(file, max = 1600, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob((b) => (b ? resolve(b) : reject(new Error('No se pudo procesar la foto'))), 'image/jpeg', quality);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Ese archivo no es una foto válida')); };
+    img.src = url;
+  });
 }
 
 // Historial del cliente para un ejercicio (por nombre), más reciente primero.
@@ -128,7 +179,7 @@ export function exerciseHistory(workouts, name, beforeWorkoutId, limit = 5) {
     for (const it of w.items || []) {
       if (norm(it.name) === n) {
         const r = (w.results || {})[it.id];
-        if (r && r.text && r.text.trim()) out.push({ date: w.date, text: r.text, presc: prescription(it) });
+        if (r && r.text && r.text.trim()) out.push({ date: w.date, text: r.text, presc: itemRx(it) });
       }
     }
     if (out.length >= limit) break;
@@ -170,4 +221,32 @@ export function confirmDialog(msg, okText = 'Sí, continuar', danger = true) {
   });
 }
 
-export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+// Video en una ventana (para no ocupar espacio en el calendario).
+export function openVideoModal(url, title = '') {
+  const v = videoInfo(url);
+  if (!v) { window.open(url, '_blank', 'noopener'); return; }
+  openModal(`<div class="modal-head"><h2>${esc(title || 'Video')}</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+    <div class="modal-body"><div class="video-frame"><iframe src="${esc(v.embed)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+    <a class="small" href="${esc(url)}" target="_blank" rel="noopener">Abrir en YouTube</a></div>`, { wide: true });
+}
+
+// Íconos de línea (sin dependencias externas).
+const ICONS = {
+  users: '<path d="M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1"/><circle cx="9" cy="7" r="4"/><path d="M22 19v-1a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+  cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  msg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  chart: '<path d="M3 3v18h18"/><path d="M7 16V11M12 16V7M17 16v-3"/>',
+  cam: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+  plus: '<circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
+  grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
+};
+export const icon = (k, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k] || ''}</svg>`;
+
+// Altura automática de los cuadros de texto (como una celda que crece).
+export function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = (ta.scrollHeight + 2) + 'px'; }
+
+export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
