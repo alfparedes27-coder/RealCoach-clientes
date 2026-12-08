@@ -129,6 +129,7 @@ export function parseSets(text) {
     /(\d+)\s*(?:sets?|series|serie|sers?|rondas?|rounds?|vueltas?)\b/,
     /x\s*(\d+)\s*(?:sets?|series|rondas?|rounds?|vueltas?)\b/,
     /^\s*(\d+)\s*[x×]\s*\d+/m,
+    /(\d+)\s*[x×]\s*(?:amrap|max|fallo)/,
   ];
   for (const p of pats) {
     const m = t.match(p);

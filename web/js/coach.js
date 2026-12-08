@@ -34,7 +34,7 @@ const firstName = (c) => ((c && (c.full_name || c.email)) || 'Cliente').split(' 
 // =====================================================================
 export async function renderClients(ctx, view) {
   view.innerHTML = `<div class="page"><div class="page-head"><h1>Tus clientes</h1>
-    <button class="btn primary" id="add-client">+ Agregar cliente</button></div>
+    <div class="row gap"><a class="btn ghost" href="#/importar">Importar desde TrueCoach</a><button class="btn primary" id="add-client">+ Agregar cliente</button></div></div>
     <div id="client-list" class="client-grid"><p class="muted">Cargando…</p></div></div>`;
   view.querySelector('#add-client').addEventListener('click', () => addClientDialog(ctx));
 
@@ -57,7 +57,8 @@ export async function renderClients(ctx, view) {
     const flags = [];
     if (!upcoming) flags.push('<span class="chip warn">Sin programación próxima</span>');
     if (unlogged) flags.push(`<span class="chip unlogged">${unlogged} sin registrar</span>`);
-    if (c.active === false) flags.push('<span class="chip">Inactivo</span>');
+    if (c.active === false) flags.push('<span class="chip">Archivado</span>');
+    if (c.has_access === false) flags.push('<span class="chip">Sin acceso a la app</span>');
     return `<a class="client-card ${c.active === false ? 'inactive' : ''}" href="#/cliente/${esc(c.id)}">
       <div class="client-name">${esc(c.full_name || c.email)}</div>
       <div class="client-mail">${esc(c.email || '')}</div>

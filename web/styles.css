@@ -461,3 +461,7 @@ textarea { resize: vertical; }
 }
 .cmt-add { display: inline-flex; align-items: center; gap: .25rem; color: var(--muted); text-decoration: none; margin-top: .2rem; }
 .cmt-add:hover { color: var(--blue); }
+.imp-list { display: flex; flex-direction: column; gap: .4rem; }
+.imp-row { display: flex; align-items: center; gap: .6rem; padding: .4rem 0; border-bottom: 1px solid #f0f1ed; }
+.imp-row select { width: auto; max-width: 52%; }
+#imp-paste { margin: .5rem 0; }

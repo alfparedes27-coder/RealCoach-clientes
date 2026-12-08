@@ -133,6 +133,35 @@ export async function createSupabaseStore(url, key) {
       } catch (e) { await sb.storage.from(PHOTOS).remove([path]); throw e; }
     },
     async updatePhoto(id, caption) { return check(await sb.from('client_photos').update({ caption }).eq('id', id).select().single()); },
+    // ---------- Importación (TrueCoach) ----------
+    async createOfflineClient({ full_name, active = true, source = 'truecoach' }) {
+      return check(await sb.from('profiles').insert({ full_name, role: 'client', has_access: false, active, source }).select().single());
+    },
+    async importExercises(rows) {
+      const existing = check(await sb.from('exercises').select('id, name, video_url, muscles'));
+      const byName = new Map(existing.map((e) => [e.name.trim().toLowerCase(), e]));
+      const fresh = [];
+      let updated = 0;
+      for (const r of rows) {
+        const k = r.name.trim().toLowerCase();
+        const cur = byName.get(k);
+        if (!cur) { fresh.push({ name: r.name.trim(), video_url: r.video_url || null, muscles: r.muscles || [] }); byName.set(k, r); continue; }
+        if ((!cur.video_url && r.video_url) || (!(cur.muscles || []).length && (r.muscles || []).length)) {
+          check(await sb.from('exercises').update({ video_url: cur.video_url || r.video_url, muscles: (cur.muscles || []).length ? cur.muscles : r.muscles }).eq('id', cur.id));
+          updated++;
+        }
+      }
+      for (let i = 0; i < fresh.length; i += 300) check(await sb.from('exercises').insert(fresh.slice(i, i + 300)));
+      return { added: fresh.length, updated };
+    },
+    async importWorkouts(rows, onProgress) {
+      let done = 0;
+      for (let i = 0; i < rows.length; i += 250) {
+        check(await sb.from('workouts').upsert(rows.slice(i, i + 250), { onConflict: 'source_ref', ignoreDuplicates: true }));
+        done = Math.min(rows.length, i + 250); if (onProgress) onProgress(done, rows.length);
+      }
+      return done;
+    },
     async deletePhoto(photo) {
       check(await sb.from('client_photos').delete().eq('id', photo.id));
       await sb.storage.from(PHOTOS).remove([photo.path]);

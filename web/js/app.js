@@ -3,6 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 import { esc, toast } from './util.js';
 import { createDemoStore } from './data-demo.js';
 import { renderClients, renderClientArea, renderLibrary, renderActivity } from './coach.js';
+import { renderImporter } from './importer.js';
 import { renderClientHome, renderClientHistory, renderClientWorkout, renderClientPhotos } from './client.js';
 
 const app = document.getElementById('app');
@@ -48,6 +49,7 @@ async function route() {
       if (parts[0] === 'cliente' && parts[1]) await renderClientArea(ctx, view, parts[1], parts[2] || '', params);
       else if (parts[0] === 'biblioteca') await renderLibrary(ctx, view);
       else if (parts[0] === 'actividad') await renderActivity(ctx, view);
+      else if (parts[0] === 'importar') await renderImporter(ctx, view);
       else await renderClients(ctx, view);
     } else {
       if (parts[0] === 'entreno' && parts[1]) await renderClientWorkout(ctx, view, parts[1]);

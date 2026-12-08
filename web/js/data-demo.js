@@ -194,6 +194,26 @@ export function createDemoStore() {
       return clone(p);
     },
     async updatePhoto(id, caption) { const p = db.photos.find((x) => x.id === id); p.caption = caption; save(); return clone(p); },
+    async createOfflineClient({ full_name, active = true, source = 'truecoach' }) {
+      const p = { id: uid(), email: '', full_name, role: 'client', active, has_access: false, source };
+      db.profiles.push(p); save(); return clone(p);
+    },
+    async importExercises(rows) {
+      let added = 0, updated = 0;
+      for (const r of rows) {
+        const cur = db.exercises.find((x) => x.name.toLowerCase() === r.name.trim().toLowerCase());
+        if (!cur) { db.exercises.push({ id: uid(), name: r.name.trim(), video_url: r.video_url || '', notes: '', muscles: r.muscles || [] }); added++; }
+        else if (!cur.video_url && r.video_url) { cur.video_url = r.video_url; updated++; }
+      }
+      save(); return { added, updated };
+    },
+    async importWorkouts(rows, onProgress) {
+      const refs = new Set(db.workouts.map((w) => w.source_ref).filter(Boolean));
+      for (const r of rows) if (!refs.has(r.source_ref)) db.workouts.push({ id: uid(), results: {}, client_comment: '', ...r });
+      try { save(); } catch { /* el modo demo tiene poco espacio */ }
+      if (onProgress) onProgress(rows.length, rows.length);
+      return rows.length;
+    },
     async deletePhoto(photo) { db.photos = db.photos.filter((x) => x.id !== photo.id); save(); },
   };
 }
