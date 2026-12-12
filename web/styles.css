@@ -7,7 +7,7 @@
   --muted: #6b7280;
   --line: #e2e4df;
   --dark: #12161f;
-  --accent: #c8f031;       /* verde lima de la marca */
+  --accent: #FFD60A;       /* amarillo "Sol" de la marca */
   --accent-ink: #12161f;
   --blue: #2357d6;
   --green: #16834a;
@@ -130,7 +130,7 @@ textarea { resize: vertical; }
 .rail { position: sticky; top: 56px; align-self: start; height: calc(100vh - 56px); background: #1a1f2b; display: flex; flex-direction: column; gap: .15rem; padding: .6rem .35rem; z-index: 15; }
 .rail-btn { display: flex; flex-direction: column; align-items: center; gap: .2rem; padding: .55rem .2rem; border-radius: 10px; color: #aeb4c0; text-decoration: none; font-size: .68rem; font-weight: 600; text-align: center; background: none; border: 0; cursor: pointer; line-height: 1.15; }
 .rail-btn:hover { background: rgba(255, 255, 255, .07); color: #fff; }
-.rail-btn.on { background: rgba(200, 240, 49, .14); color: var(--accent); }
+.rail-btn.on { background: rgba(255, 214, 10, .14); color: var(--accent); }
 .rail-sep { height: 1px; background: rgba(255, 255, 255, .1); margin: .3rem .5rem; }
 .rail-pop { position: absolute; left: 88px; top: .6rem; width: 260px; max-height: 70vh; overflow: auto; background: var(--card); border-radius: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, .25); padding: .5rem; z-index: 30; }
 .rail-search { margin-bottom: .4rem; }
@@ -733,7 +733,7 @@ kbd { background: #f1f2ee; border: 1px solid var(--line); border-bottom-width: 2
 /* =====================================================================
    MODO OSCURO (paleta de TrueCoach) — se activa con body.dark
    ===================================================================== */
-:root { --accent-rgb: 200, 240, 49; }
+:root { --accent-rgb: 255, 214, 10; }
 body.dark {
   --bg: #18161f; --card: #2d2a36; --ink: #ffffff; --ink-2: #d1ceda; --muted: #a8a3b5; --line: #3d3848;
   --dark: #201e29; --green: #37b88f; --green-bg: #173d2c; --red: #f24f3d; --red-bg: #4a1f22; --amber: #f2b33d; --amber-bg: #4a3a14;
