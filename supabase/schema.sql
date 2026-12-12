@@ -575,3 +575,6 @@ end;
 $$;
 revoke all on function public.unassign_program(uuid) from public, anon;
 grant execute on function public.unassign_program(uuid) to authenticated;
+
+-- Permisos de tabla (las políticas de arriba deciden quién ve qué).
+grant select, insert, update, delete on public.programs, public.program_workouts, public.program_assignments to authenticated;
