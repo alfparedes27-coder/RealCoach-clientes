@@ -4,6 +4,7 @@ import { esc, toast } from './util.js';
 import { createDemoStore } from './data-demo.js';
 import { renderClients, renderClientArea, renderLibrary, renderActivity } from './coach.js';
 import { renderImporter } from './importer.js';
+import { renderPrograms, renderProgram } from './programs.js';
 import { renderClientHome, renderClientHistory, renderClientWorkout, renderClientPhotos } from './client.js';
 
 const app = document.getElementById('app');
@@ -27,7 +28,7 @@ function shell() {
     <header class="topbar ${isCoach ? '' : 'client-bar'}">
       <a class="brand" href="#/"><span class="logo">RC</span><span>Real Coach</span></a>
       <nav>${isCoach
-        ? link('#/', 'Clientes', '') + link('#/actividad', 'Actividad', 'actividad') + link('#/biblioteca', 'Biblioteca', 'biblioteca')
+        ? link('#/', 'Clientes', '') + link('#/biblioteca', 'Biblioteca', 'biblioteca') + link('#/programas', 'Programas', cur === 'programa' ? 'programa' : 'programas') + link('#/actividad', 'Actividad', 'actividad')
         : ''}</nav>
       <button class="linkish out" id="logout">Salir</button>
     </header>
@@ -48,6 +49,8 @@ async function route() {
     if (ctx.profile.role === 'coach') {
       if (parts[0] === 'cliente' && parts[1]) await renderClientArea(ctx, view, parts[1], parts[2] || '', params);
       else if (parts[0] === 'biblioteca') await renderLibrary(ctx, view);
+      else if (parts[0] === 'programas') await renderPrograms(ctx, view, params);
+      else if (parts[0] === 'programa' && parts[1]) await renderProgram(ctx, view, parts[1], params);
       else if (parts[0] === 'actividad') await renderActivity(ctx, view);
       else if (parts[0] === 'importar') await renderImporter(ctx, view);
       else await renderClients(ctx, view);

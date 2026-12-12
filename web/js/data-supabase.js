@@ -3,6 +3,8 @@ const LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 
 const COLS = ['client_id', 'date', 'position', 'title', 'warmup', 'cooldown', 'items', 'kind', 'notes'];
 const PHOTOS = 'client-photos';
+const PCOLS = ['name', 'description', 'tags', 'weeks', 'sync_enabled'];
+const PWCOLS = ['program_id', 'day', 'position', 'kind', 'title', 'notes', 'warmup', 'cooldown', 'items'];
 
 function friendly(error) {
   const m = (error && (error.message || error.error_description)) || String(error);
@@ -165,6 +167,71 @@ export async function createSupabaseStore(url, key) {
     async deletePhoto(photo) {
       check(await sb.from('client_photos').delete().eq('id', photo.id));
       await sb.storage.from(PHOTOS).remove([photo.path]);
+    },
+
+    // ---------- Programas ----------
+    async listPrograms() {
+      return check(await sb.from('programs')
+        .select('*, program_workouts(day), program_assignments(id, client_id, start_date, end_date)')
+        .order('name'));
+    },
+    async getProgram(id) { return check(await sb.from('programs').select('*').eq('id', id).maybeSingle()); },
+    async saveProgram(p) {
+      const row = {};
+      for (const c of PCOLS) if (c in p) row[c] = p[c];
+      row.updated_at = new Date().toISOString();
+      if (p.id) return check(await sb.from('programs').update(row).eq('id', p.id).select().single());
+      return check(await sb.from('programs').insert(row).select().single());
+    },
+    async deleteProgram(id) { check(await sb.from('programs').delete().eq('id', id)); },
+    async duplicateProgram(id, name) {
+      const p = await this.getProgram(id);
+      const copy = await this.saveProgram({ name, description: p.description, tags: p.tags, weeks: p.weeks });
+      const ws = await this.listProgramWorkouts(id);
+      if (ws.length) await this.saveProgramWorkouts(ws.map(({ id: _i, program_id: _p, created_at: _c, updated_at: _u, ...w }) => ({ ...w, program_id: copy.id })));
+      return copy;
+    },
+    async listProgramWorkouts(programId) {
+      return check(await sb.from('program_workouts').select('*').eq('program_id', programId).order('day').order('position'));
+    },
+    async saveProgramWorkout(w) {
+      const row = {};
+      for (const c of PWCOLS) if (c in w) row[c] = w[c];
+      row.updated_at = new Date().toISOString();
+      if (w.id) return check(await sb.from('program_workouts').update(row).eq('id', w.id).select().single());
+      return check(await sb.from('program_workouts').insert(row).select().single());
+    },
+    async saveProgramWorkouts(list) {
+      const rows = list.map((w) => { const r = {}; for (const c of PWCOLS) if (c in w) r[c] = w[c]; return r; });
+      const out = [];
+      for (let i = 0; i < rows.length; i += 200) out.push(...check(await sb.from('program_workouts').insert(rows.slice(i, i + 200)).select()));
+      return out;
+    },
+    async deleteProgramWorkout(id) { check(await sb.from('program_workouts').delete().eq('id', id)); },
+    // "Sincronizar cambios": aplica la plantilla a lo que el cliente aún no hizo.
+    async syncProgramWorkout(pw, deleted = false) {
+      const today = new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
+      let q = sb.from('workouts');
+      q = deleted ? q.delete() : q.update({ title: pw.title, notes: pw.notes, warmup: pw.warmup, cooldown: pw.cooldown, items: pw.items, kind: pw.kind, updated_at: new Date().toISOString() });
+      check(await q.eq('program_workout_id', pw.id).gte('date', today).is('completed_at', null).is('missed_at', null));
+    },
+    async listAssignments(programId) {
+      return check(await sb.from('program_assignments').select('*, profiles(full_name)').eq('program_id', programId).order('start_date', { ascending: false }));
+    },
+    async assignProgram(programId, clientId, startDate, startDay = 1) {
+      return check(await sb.rpc('assign_program', { p_program: programId, p_client: clientId, p_start: startDate, p_start_day: startDay }));
+    },
+    async unassignProgram(assignmentId) { return check(await sb.rpc('unassign_program', { p_assignment: assignmentId })); },
+    async importPrograms(list, onProgress) {
+      let n = 0;
+      for (const p of list) {
+        const ex = check(await sb.from('programs').select('id').eq('source_ref', p.source_ref).maybeSingle());
+        if (ex) { n++; if (onProgress) onProgress(n, list.length); continue; }
+        const row = check(await sb.from('programs').insert({ name: p.name, description: p.description || null, tags: p.tags || [], weeks: p.weeks || 1, source_ref: p.source_ref }).select().single());
+        if (p.workouts.length) await this.saveProgramWorkouts(p.workouts.map((w) => ({ ...w, program_id: row.id })));
+        n++; if (onProgress) onProgress(n, list.length);
+      }
+      return n;
     },
   };
 }

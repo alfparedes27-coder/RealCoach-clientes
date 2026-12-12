@@ -456,3 +456,122 @@ create unique index if not exists workouts_source_ref on public.workouts (source
 create or replace function public.ping()
 returns integer language sql stable security invoker set search_path = public as $$ select 1 $$;
 grant execute on function public.ping() to anon, authenticated;
+-- =====================================================================
+--  VERSIÓN 4 — Programas reutilizables (como "Programs" de TrueCoach)
+-- =====================================================================
+
+-- Un programa = plantilla de semanas × días.
+create table if not exists public.programs (
+  id            uuid primary key default gen_random_uuid(),
+  name          text not null check (length(trim(name)) between 1 and 200),
+  description   text,
+  tags          text[] not null default '{}',
+  weeks         int  not null default 1 check (weeks between 1 and 104),
+  sync_enabled  boolean not null default false,
+  source_ref    text unique,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+
+-- Entrenamientos del programa: "day" es el día 1, 2, 3… del programa.
+create table if not exists public.program_workouts (
+  id          uuid primary key default gen_random_uuid(),
+  program_id  uuid not null references public.programs(id) on delete cascade,
+  day         int  not null check (day between 1 and 728),
+  position    int  not null default 0,
+  kind        text not null default 'workout' check (kind in ('workout', 'rest')),
+  title       text,
+  notes       text,
+  warmup      text,
+  cooldown    text,
+  items       jsonb not null default '[]'::jsonb,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+create index if not exists program_workouts_program_day on public.program_workouts (program_id, day, position);
+
+-- Cada vez que asignas un programa a un cliente.
+create table if not exists public.program_assignments (
+  id            uuid primary key default gen_random_uuid(),
+  program_id    uuid references public.programs(id) on delete cascade,
+  client_id     uuid not null references public.profiles(id) on delete cascade,
+  start_date    date not null,
+  start_day     int  not null default 1 check (start_day >= 1),
+  end_date      date not null,
+  created_at    timestamptz not null default now()
+);
+create index if not exists program_assignments_program on public.program_assignments (program_id);
+create index if not exists program_assignments_client on public.program_assignments (client_id);
+
+-- De qué programa salió cada entrenamiento del cliente (para "sincronizar" y "quitar").
+alter table public.workouts add column if not exists program_id uuid references public.programs(id) on delete set null;
+alter table public.workouts add column if not exists assignment_id uuid references public.program_assignments(id) on delete set null;
+alter table public.workouts add column if not exists program_workout_id uuid references public.program_workouts(id) on delete set null;
+create index if not exists workouts_program on public.workouts (program_id);
+create index if not exists workouts_assignment on public.workouts (assignment_id);
+create index if not exists workouts_program_workout on public.workouts (program_workout_id);
+
+-- Solo el entrenador ve y cambia programas.
+alter table public.programs enable row level security;
+alter table public.program_workouts enable row level security;
+alter table public.program_assignments enable row level security;
+
+drop policy if exists programs_all on public.programs;
+create policy programs_all on public.programs for all to authenticated
+  using (public.is_coach()) with check (public.is_coach());
+drop policy if exists program_workouts_all on public.program_workouts;
+create policy program_workouts_all on public.program_workouts for all to authenticated
+  using (public.is_coach()) with check (public.is_coach());
+drop policy if exists program_assignments_all on public.program_assignments;
+create policy program_assignments_all on public.program_assignments for all to authenticated
+  using (public.is_coach()) with check (public.is_coach());
+
+-- Asignar: copia los días del programa al calendario del cliente.
+--   p_start     = fecha en la que cae el "día de inicio"
+--   p_start_day = desde qué día del programa empieza (normalmente 1)
+create or replace function public.assign_program(p_program uuid, p_client uuid, p_start date, p_start_day int default 1)
+returns uuid
+language plpgsql security invoker
+set search_path = public
+as $$
+declare
+  v_last int;
+  v_id uuid;
+begin
+  if not public.is_coach() then raise exception 'Solo el entrenador puede asignar programas'; end if;
+  select greatest(coalesce(max(day), p_start_day), p_start_day) into v_last
+    from public.program_workouts where program_id = p_program;
+  insert into public.program_assignments (program_id, client_id, start_date, start_day, end_date)
+    values (p_program, p_client, p_start, p_start_day, p_start + (v_last - p_start_day))
+    returning id into v_id;
+  insert into public.workouts (client_id, date, position, title, warmup, cooldown, items, kind, notes,
+                               program_id, assignment_id, program_workout_id)
+  select p_client, p_start + (pw.day - p_start_day), 100 + pw.position, pw.title, pw.warmup, pw.cooldown,
+         pw.items, pw.kind, pw.notes, p_program, v_id, pw.id
+    from public.program_workouts pw
+   where pw.program_id = p_program and pw.day >= p_start_day;
+  return v_id;
+end;
+$$;
+revoke all on function public.assign_program(uuid, uuid, date, int) from public, anon;
+grant execute on function public.assign_program(uuid, uuid, date, int) to authenticated;
+
+-- Quitar una asignación: borra lo que aún no pasó y no está registrado.
+create or replace function public.unassign_program(p_assignment uuid)
+returns int
+language plpgsql security invoker
+set search_path = public
+as $$
+declare v_n int;
+begin
+  if not public.is_coach() then raise exception 'Solo el entrenador puede quitar programas'; end if;
+  delete from public.workouts
+   where assignment_id = p_assignment and date >= current_date
+     and completed_at is null and missed_at is null;
+  get diagnostics v_n = row_count;
+  delete from public.program_assignments where id = p_assignment;
+  return v_n;
+end;
+$$;
+revoke all on function public.unassign_program(uuid) from public, anon;
+grant execute on function public.unassign_program(uuid) to authenticated;

@@ -86,7 +86,15 @@ function seed() {
       comments.push({ id: uid(), workout_id: last.id, item_id: null, author_id: 'coach-demo', author_role: 'coach', body: 'Perfecto, la próxima semana lo cambiamos.', created_at: ago(1) });
     }
   }
-  return { profiles: [coach, maria, jorge, rosa], exercises, workouts, comments, photos: [] };
+  // Un programa de ejemplo de 2 semanas.
+  const prog = { id: uid(), name: 'Fase 1 (ejemplo)', description: 'Fuerza general, 3 días por semana', tags: ['Fuerza'], weeks: 2, sync_enabled: false };
+  const pw = (day, title, items, extra = {}) => ({ id: uid(), program_id: prog.id, day, position: 0, kind: 'workout', title, notes: '', warmup: '', cooldown: '', items, ...extra });
+  const pworkouts = [];
+  for (const wk of [0, 7]) {
+    pworkouts.push(pw(wk + 1, 'Quads / Chest Day', quads()), pw(wk + 3, 'Back / Biceps', back()), pw(wk + 5, 'Functional', metcon()),
+      pw(wk + 7, 'Rest day', [], { kind: 'rest' }));
+  }
+  return { profiles: [coach, maria, jorge, rosa], exercises, workouts, comments, photos: [], programs: [prog], pworkouts, assignments: [] };
 }
 
 export function createDemoStore() {
@@ -94,6 +102,7 @@ export function createDemoStore() {
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { db = null; }
   if (!db || !db.profiles) { db = seed(); }
   db.comments = db.comments || []; db.photos = db.photos || [];
+  db.programs = db.programs || []; db.pworkouts = db.pworkouts || []; db.assignments = db.assignments || [];
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* sin almacenamiento */ } };
   save();
   const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -215,5 +224,78 @@ export function createDemoStore() {
       return rows.length;
     },
     async deletePhoto(photo) { db.photos = db.photos.filter((x) => x.id !== photo.id); save(); },
+
+    // ---------- Programas ----------
+    async listPrograms() {
+      return clone(db.programs.map((p) => ({ ...p,
+        program_workouts: db.pworkouts.filter((w) => w.program_id === p.id).map((w) => ({ day: w.day })),
+        program_assignments: db.assignments.filter((a) => a.program_id === p.id) }))).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    async getProgram(id) { const p = db.programs.find((x) => x.id === id); return p ? clone(p) : null; },
+    async saveProgram(p) {
+      const cur = p.id && db.programs.find((x) => x.id === p.id);
+      if (cur) { Object.assign(cur, p); save(); return clone(cur); }
+      const np = { tags: [], weeks: 1, sync_enabled: false, description: '', ...p, id: uid(), created_at: new Date().toISOString() };
+      db.programs.push(np); save(); return clone(np);
+    },
+    async deleteProgram(id) {
+      db.programs = db.programs.filter((x) => x.id !== id); db.pworkouts = db.pworkouts.filter((w) => w.program_id !== id);
+      db.assignments = db.assignments.filter((a) => a.program_id !== id); save();
+    },
+    async duplicateProgram(id, name) {
+      const p = db.programs.find((x) => x.id === id);
+      const copy = await this.saveProgram({ name, description: p.description, tags: [...(p.tags || [])], weeks: p.weeks });
+      for (const w of db.pworkouts.filter((x) => x.program_id === id)) db.pworkouts.push({ ...clone(w), id: uid(), program_id: copy.id });
+      save(); return copy;
+    },
+    async listProgramWorkouts(programId) {
+      return clone(db.pworkouts.filter((w) => w.program_id === programId)).sort((a, b) => (a.day - b.day) || ((a.position || 0) - (b.position || 0)));
+    },
+    async saveProgramWorkout(w) {
+      const cur = w.id && db.pworkouts.find((x) => x.id === w.id);
+      if (cur) { Object.assign(cur, w); save(); return clone(cur); }
+      const nw = { kind: 'workout', notes: '', items: [], ...w, id: uid() }; db.pworkouts.push(nw); save(); return clone(nw);
+    },
+    async saveProgramWorkouts(list) { const out = []; for (const w of list) out.push(await this.saveProgramWorkout(w)); return out; },
+    async deleteProgramWorkout(id) { db.pworkouts = db.pworkouts.filter((x) => x.id !== id); save(); },
+    async syncProgramWorkout(pw, deleted = false) {
+      const t = today();
+      const hit = (w) => w.program_workout_id === pw.id && w.date >= t && !w.completed_at && !w.missed_at;
+      if (deleted) db.workouts = db.workouts.filter((w) => !hit(w));
+      else for (const w of db.workouts.filter(hit)) Object.assign(w, { title: pw.title, notes: pw.notes, warmup: pw.warmup, cooldown: pw.cooldown, items: clone(pw.items), kind: pw.kind });
+      save();
+    },
+    async listAssignments(programId) {
+      return clone(db.assignments.filter((a) => a.program_id === programId).map((a) => ({ ...a, profiles: { full_name: (db.profiles.find((p) => p.id === a.client_id) || {}).full_name } })));
+    },
+    async assignProgram(programId, clientId, startDate, startDay = 1) {
+      const ws = db.pworkouts.filter((w) => w.program_id === programId && w.day >= startDay);
+      const last = Math.max(startDay, ...ws.map((w) => w.day));
+      const a = { id: uid(), program_id: programId, client_id: clientId, start_date: startDate, start_day: startDay, end_date: addDays(startDate, last - startDay), created_at: new Date().toISOString() };
+      db.assignments.push(a);
+      for (const w of ws) {
+        db.workouts.push({ id: uid(), client_id: clientId, date: addDays(startDate, w.day - startDay), position: 100 + (w.position || 0), kind: w.kind, title: w.title, notes: w.notes,
+          warmup: w.warmup, cooldown: w.cooldown, items: clone(w.items), results: {}, client_comment: '', completed_at: null, missed_at: null, missed_reason: null,
+          program_id: programId, assignment_id: a.id, program_workout_id: w.id });
+      }
+      save(); return a.id;
+    },
+    async unassignProgram(id) {
+      const t = today(); const before = db.workouts.length;
+      db.workouts = db.workouts.filter((w) => !(w.assignment_id === id && w.date >= t && !w.completed_at && !w.missed_at));
+      db.assignments = db.assignments.filter((a) => a.id !== id); save(); return before - db.workouts.length;
+    },
+    async importPrograms(list, onProgress) {
+      let n = 0;
+      for (const p of list) {
+        if (!db.programs.some((x) => x.source_ref === p.source_ref)) {
+          const np = await this.saveProgram({ name: p.name, description: p.description, tags: p.tags, weeks: p.weeks, source_ref: p.source_ref });
+          for (const w of p.workouts) db.pworkouts.push({ ...w, id: uid(), program_id: np.id });
+        }
+        n++; if (onProgress) onProgress(n, list.length);
+      }
+      try { save(); } catch { /* */ }
+      return n;
+    },
   };
 }

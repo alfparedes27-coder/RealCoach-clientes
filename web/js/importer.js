@@ -89,7 +89,7 @@ function parseExercises(data) {
 }
 
 export async function renderImporter(ctx, view) {
-  const state = { files: [], exercises: null };
+  const state = { files: [], exercises: null, programs: null };
   view.innerHTML = `<div class="page"><a class="back" href="#/">← Clientes</a><h1>Importar desde TrueCoach</h1>
     <p class="muted">1) Primero la biblioteca de ejercicios (así cada entrenamiento recibe su video). 2) Después los archivos <b>.txt</b> que TrueCoach te mandó por correo con "Export workouts". Puedes repetir una importación: lo que ya entró no se duplica.</p>
     <section class="panel"><h3>Datos</h3>
@@ -104,7 +104,11 @@ export async function renderImporter(ctx, view) {
   const addText = (name, text) => {
     const trimmed = text.trim();
     if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-      try { const ex = parseExercises(JSON.parse(trimmed)); if (ex.length) { state.exercises = ex; return; } } catch { /* no es JSON */ }
+      try {
+        const data = JSON.parse(trimmed);
+        if (data && data.type === 'tc-programs') { state.programs = data.programs || []; return; }
+        const ex = parseExercises(data); if (ex.length) { state.exercises = ex; return; }
+      } catch { /* no es JSON */ }
     }
     // Un archivo puede traer varios "Workout Log" seguidos (uno por cliente).
     const parts = String(text).replace(/\r\n?/g, '\n').split(/(?=^Workout Log:)/m).filter((x) => /^Workout Log:/.test(x));
@@ -131,6 +135,7 @@ export async function renderImporter(ctx, view) {
     }
     const total = state.files.reduce((a, f) => a + f.workouts.length, 0);
     plan.innerHTML = `
+      ${state.programs ? `<section class="panel"><h3>Programas</h3><p>${state.programs.length} programas, ${state.programs.reduce((a, p) => a + p.workouts.length, 0)} entrenamientos. Los que ya importaste no se duplican.</p></section>` : ''}
       ${state.exercises ? `<section class="panel"><h3>Biblioteca</h3><p>${state.exercises.length} ejercicios (${state.exercises.filter((e) => e.video_url).length} con video).</p></section>` : ''}
       ${state.files.length ? `<section class="panel"><h3>Entrenamientos (${total})</h3>
         <div class="imp-list">${state.files.map((f, i) => {
@@ -139,7 +144,7 @@ export async function renderImporter(ctx, view) {
           return `<div class="imp-row"><div class="grow"><b>${esc(f.client)}</b><div class="muted small">${f.workouts.length} entrenamientos · ${done} hechos · ${years[0]}–${years[years.length - 1]}</div></div>
             <select data-target="${i}">${opts(f.target)}</select></div>`;
         }).join('')}</div></section>` : ''}
-      ${state.exercises || state.files.length ? `<div class="row gap"><button class="btn primary" id="imp-go">Importar</button><span id="imp-prog" class="muted"></span></div>` : ''}`;
+      ${state.exercises || state.programs || state.files.length ? `<div class="row gap"><button class="btn primary" id="imp-go">Importar</button><span id="imp-prog" class="muted"></span></div>` : ''}`;
     plan.querySelectorAll('[data-target]').forEach((s) => s.addEventListener('change', () => { state.files[Number(s.dataset.target)].target = s.value; }));
     const go = plan.querySelector('#imp-go');
     if (go) go.addEventListener('click', run);
@@ -156,6 +161,14 @@ export async function renderImporter(ctx, view) {
         state.exercises = null; ctx.cache.exercises = null;
       }
       const lib = new Map((await ctx.store.listExercises()).map((e) => [norm(e.name), e]));
+      if (state.programs) {
+        // Si el ejercicio no trae video, se toma el de tu biblioteca.
+        for (const p of state.programs) for (const w of p.workouts) for (const it of w.items) {
+          if (!it.video_url) { const hit = lib.get(norm(it.name)); if (hit && hit.video_url) it.video_url = hit.video_url; }
+        }
+        await ctx.store.importPrograms(state.programs, (d, n) => { prog.textContent = `Programas: ${d} de ${n}`; });
+        toast(`Programas importados: ${state.programs.length}`); state.programs = null;
+      }
       for (const f of [...state.files]) {
         let clientId = f.target;
         if (clientId.startsWith('__new')) {
@@ -184,6 +197,8 @@ export async function renderImporter(ctx, view) {
   const onMsg = (e) => {
     if (e.origin !== 'https://app.truecoach.co' || !e.data || e.data.type !== 'rc-import') return;
     if (e.data.exercises) state.exercises = parseExercises(e.data.exercises);
+    if (e.data.programs) state.programs = e.data.programs;
+    if (e.source) e.source.postMessage({ type: 'rc-import-ok' }, e.origin);
     if (e.data.text) addText('TrueCoach', e.data.text);
     note.textContent = 'Datos recibidos de TrueCoach'; refresh();
   };

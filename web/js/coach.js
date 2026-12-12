@@ -228,18 +228,54 @@ function wireThreads(root, ctx, onAdded) {
 // =====================================================================
 //  CALENDARIO (la parrilla, editable dentro de la celda)
 // =====================================================================
-async function renderCalendar(ctx, root, client, params) {
-  const clientId = client.id;
-  const start = params.get('d') ? startOfWeek(params.get('d')) : addDays(startOfWeek(today()), -7);
-  const end = addDays(start, WEEKS * 7 - 1);
-  const [workouts, exercises] = await Promise.all([
-    ctx.store.listWorkouts(clientId, start, end),
+// La misma parrilla sirve para el calendario de un cliente y para un programa
+// (P = { program, onChange }). En un programa, el "día N" se guarda como número
+// y aquí se dibuja como una fecha ficticia que empieza un lunes (2001-01-01).
+const PROG_BASE = '2001-01-01';
+export async function renderCalendar(ctx, root, client, params, P = null) {
+  const isProg = !!P;
+  const clientId = client ? client.id : null;
+  const toD = (day) => addDays(PROG_BASE, day - 1);
+  const toDay = (date) => daysBetween(PROG_BASE, date) + 1;
+  const start = isProg ? PROG_BASE : params.get('d') ? startOfWeek(params.get('d')) : addDays(startOfWeek(today()), -7);
+  const [loaded, exercises] = await Promise.all([
+    isProg ? ctx.store.listProgramWorkouts(P.program.id).then((l) => l.map((w) => ({ ...w, date: toD(w.day) })))
+      : ctx.store.listWorkouts(clientId, start, addDays(start, WEEKS * 7 - 1)),
     ctx.cache.exercises ? Promise.resolve(ctx.cache.exercises) : ctx.store.listExercises(),
   ]);
+  const workouts = loaded;
   ctx.cache.exercises = exercises;
-  let comments = await ctx.store.listComments(workouts.map((w) => w.id));
+  let comments = isProg ? [] : await ctx.store.listComments(workouts.map((w) => w.id));
   const lib = libraryMap(exercises);
-  const t = today();
+  const t = isProg ? '1900-01-01' : today();
+  let nWeeks = isProg ? Math.max(P.program.weeks || 1, ...workouts.map((w) => Math.ceil(w.day / 7))) : WEEKS;
+  const statusOf = (w) => (isProg ? (w.kind === 'rest' ? { key: 'rest', text: 'Descanso' } : { key: 'pending', text: '' }) : workoutStatus(w));
+
+  // Guardar / borrar: en el calendario van a "workouts"; en un programa, a "program_workouts".
+  const fromProg = (o) => ({ ...o, date: toD(o.day) });
+  const S = isProg ? {
+    async save(w) {
+      const { date, ...r } = w;
+      const out = await ctx.store.saveProgramWorkout({ ...r, program_id: P.program.id, day: toDay(date) });
+      if (P.program.sync_enabled && w.id) await ctx.store.syncProgramWorkout(out);
+      if (P.onChange) P.onChange();
+      return fromProg(out);
+    },
+    async saveMany(list) {
+      const out = await ctx.store.saveProgramWorkouts(list.map(({ date, ...r }) => ({ ...r, program_id: P.program.id, day: toDay(date) })));
+      if (P.onChange) P.onChange();
+      return out.map(fromProg);
+    },
+    async del(id) {
+      if (P.program.sync_enabled) await ctx.store.syncProgramWorkout({ id }, true);
+      await ctx.store.deleteProgramWorkout(id);
+      if (P.onChange) P.onChange();
+    },
+  } : {
+    save: (w) => ctx.store.saveWorkout(w),
+    saveMany: (l) => ctx.store.saveWorkouts(l),
+    del: (id) => ctx.store.deleteWorkout(id),
+  };
 
   let editing = null;   // { draft, dirty, isNew }
   let menuDate = null;  // día con el menú ＋ abierto
@@ -264,7 +300,7 @@ async function renderCalendar(ctx, root, client, params) {
 
   // ---------- Tarjeta en modo lectura ----------
   function viewCard(w) {
-    const st = workoutStatus(w);
+    const st = statusOf(w);
     const ncom = commentsFor(w.id).length;
     if (w.kind === 'rest') {
       return `<div class="tc-card rest" data-id="${esc(w.id)}" draggable="true" tabindex="0">
@@ -306,7 +342,7 @@ async function renderCalendar(ctx, root, client, params) {
     const labels = computeLabels(d.items);
     const saved = !editing.isNew;
     const canStatus = saved && !isRest && d.date <= t;
-    const st = workoutStatus(d);
+    const st = statusOf(d);
     const statusBar = canStatus ? `<div class="ed-status">
         <span class="muted small">Estado:</span>
         <button class="seg ${st.key === 'done' ? 'on ok' : ''}" data-st="done">✓ Hecho</button>
@@ -334,7 +370,7 @@ async function renderCalendar(ctx, root, client, params) {
           <textarea class="ed-rx" rows="2" placeholder="${it.kind === 'circuit' ? 'Ejercicios del circuito, rondas, tiempo…' : 'Series, reps, tempo, descanso, indicaciones…'}">${esc(it.rx)}</textarea>
           ${it.kind === 'exercise' && it.rx.trim() ? `<div class="ed-sets ${sets ? '' : 'warn'}">${sets ? `${sets} series` : 'No detecto el número de series (ej. "4 sets")'}</div>` : ''}
           ${res && res.text ? `<div class="client-result"><b>${esc(firstName(client))} hizo:</b> ${esc(res.text)}</div>` : ''}
-          ${saved && (commentsFor(d.id, it.id).length || editing.openThreads.has(it.id)) ? threadHTML(commentsFor(d.id, it.id), client, d.id, it.id, { compact: true })
+          ${isProg ? '' : saved && (commentsFor(d.id, it.id).length || editing.openThreads.has(it.id)) ? threadHTML(commentsFor(d.id, it.id), client, d.id, it.id, { compact: true })
             : saved ? `<button class="linkish small cmt-add" data-cmt="${esc(it.id)}">${icon('msg', 12)} Comentar</button>` : ''}
         </div>
         ${!last ? `<button class="ss-toggle ${it.linked ? 'on' : ''}" data-link="${i}">${it.linked ? '− Superset' : '+ Superset'}</button>` : ''}`;
@@ -349,7 +385,7 @@ async function renderCalendar(ctx, root, client, params) {
         <div class="ed-items">${items || '<p class="muted small center">Agrega el primer ejercicio 👇</p>'}</div>
         <div class="ed-add"><button class="btn sm" data-add="exercise">+ Ejercicio</button><button class="btn sm ghost" data-add="circuit">+ Circuito</button></div>
         <textarea class="ed-cool" rows="1" placeholder="Agregar vuelta a la calma">${esc(d.cooldown || '')}</textarea>
-        ${saved ? `<div class="ed-sec">Comentarios del entrenamiento</div>${threadHTML(commentsFor(d.id, null), client, d.id, null)}` : ''}`}
+        ${saved && !isProg ? `<div class="ed-sec">Comentarios del entrenamiento</div>${threadHTML(commentsFor(d.id, null), client, d.id, null)}` : ''}`}
       <div class="ed-foot">
         <button class="btn sm primary" data-save>Guardar</button>
         <button class="btn sm ghost" data-cancel>Cancelar</button>
@@ -367,7 +403,7 @@ async function renderCalendar(ctx, root, client, params) {
     const ei = editing ? daysBetween(startOfWeek(editing.draft.date), editing.draft.date) : -1;
     const cols = Array.from({ length: 7 }, (_, i) => (i === ei ? 'minmax(320px, 2.6fr)' : 'minmax(0, 1fr)')).join(' ');
     const weeks = [];
-    for (let wk = 0; wk < WEEKS; wk++) {
+    for (let wk = 0; wk < nWeeks; wk++) {
       const ws = addDays(start, wk * 7);
       const dates = Array.from({ length: 7 }, (_, d) => addDays(ws, d));
       const cells = dates.map((date, i) => {
@@ -376,10 +412,10 @@ async function renderCalendar(ctx, root, client, params) {
         const cards = list.map((w) => (editing && !editing.isNew && editing.draft.id === w.id ? editCard() : viewCard(w))).join('') + (isNewHere ? editCard() : '');
         return `<div class="cal-day ${date === t ? 'is-today' : ''} ${date < t ? 'is-past' : ''}" data-date="${date}">
           <div class="cal-day-head">
-            <span class="cal-dname">${DAYS[i]}</span>
+            <span class="cal-dname">${isProg ? '' : DAYS[i]}</span>
             <button class="tc-ico add" data-menu="${date}" title="Agregar">${icon('plus', 15)}</button>
             ${c && c.type === 'workout' ? `<button class="tc-ico" data-paste="${date}" title="Pegar aquí">📋</button>` : ''}
-            <span class="cal-dnum">${dayNum(date) === 1 ? monthName(date).slice(0, 3) + ' ' : ''}${dayNum(date)}</span>
+            <span class="cal-dnum">${isProg ? `Día ${toDay(date)}` : `${dayNum(date) === 1 ? monthName(date).slice(0, 3) + ' ' : ''}${dayNum(date)}`}</span>
           </div>
           ${menuDate === date ? `<div class="day-menu">
             <button data-new="workout">Entrenamiento</button>
@@ -389,24 +425,25 @@ async function renderCalendar(ctx, root, client, params) {
         </div>`;
       }).join('');
       weeks.push(`<section class="cal-week">
-        <div class="cal-week-head"><span>Semana del ${dayNum(ws)} de ${monthName(ws)}</span>
+        <div class="cal-week-head"><span>${isProg ? `Semana ${wk + 1}` : `Semana del ${dayNum(ws)} de ${monthName(ws)}`}</span>
           <span class="week-actions">
             <button class="linkish small" data-copyweek="${ws}">Copiar semana</button>
             ${c && c.type === 'week' ? `<button class="btn sm" data-pasteweek="${ws}">Pegar semana aquí</button>` : ''}
           </span></div>
         <div class="cal-row" style="grid-template-columns:${cols}">${cells}</div></section>`);
     }
-    root.innerHTML = `
+    root.innerHTML = `${isProg ? '' : `
       <div class="cal-toolbar">
         <button class="btn sm ghost" data-nav="0">Hoy</button>
         <button class="icon-btn sm" data-nav="-7" aria-label="Semana anterior">‹</button>
         <button class="icon-btn sm" data-nav="7" aria-label="Semana siguiente">›</button>
         <h2 class="cal-month">${esc(monthName(addDays(start, 7)).replace(/^./, (x) => x.toUpperCase()))} ${addDays(start, 7).slice(0, 4)}</h2>
-      </div>
+      </div>`}
       ${c ? `<div class="clip-bar">📋 Copiado: <b>${esc(c.label)}</b>. ${c.type === 'week' ? 'Toca "Pegar semana aquí" en la semana que quieras.' : 'Toca 📋 en el día donde lo quieras pegar (sirve también en otro cliente).'}
         <button class="btn sm ghost" id="clip-clear">Cancelar</button></div>` : ''}
-      <div class="cal-dayheads" style="grid-template-columns:${cols}">${DAYS.map((d) => `<span>${d}</span>`).join('')}</div>
+      ${isProg ? '' : `<div class="cal-dayheads" style="grid-template-columns:${cols}">${DAYS.map((d) => `<span>${d}</span>`).join('')}</div>`}
       ${weeks.join('')}
+      ${isProg ? '<button class="btn add-week" data-addweek>+ Añadir semana</button>' : ''}
       <datalist id="lib-names">${[...lib.values()].map((e) => `<option value="${esc(e.name)}">`).join('')}</datalist>`;
     wire();
   }
@@ -417,6 +454,11 @@ async function renderCalendar(ctx, root, client, params) {
     root.querySelectorAll('[data-nav]').forEach((b) => b.addEventListener('click', () => {
       const n = Number(b.dataset.nav); if (n === 0) location.hash = `#/cliente/${clientId}`; else go(addDays(start, n));
     }));
+    const aw = root.querySelector('[data-addweek]');
+    if (aw) aw.addEventListener('click', async () => {
+      try { await ctx.store.saveProgram({ id: P.program.id, weeks: nWeeks + 1 }); nWeeks++; P.program.weeks = nWeeks; draw(); if (P.onChange) P.onChange(); }
+      catch (err) { toast(err.message, 'err'); }
+    });
     const cc = root.querySelector('#clip-clear');
     if (cc) cc.addEventListener('click', () => { clip.clear(); draw(); });
 
@@ -448,14 +490,14 @@ async function renderCalendar(ctx, root, client, params) {
       const ws = b.dataset.copyweek;
       const list = workouts.filter((w) => w.date >= ws && w.date <= addDays(ws, 6));
       if (!list.length) { toast('Esa semana está vacía', 'err'); return; }
-      clip.set({ type: 'week', label: `semana del ${fmtShort(ws)} (${list.length})`, data: list.map((w) => ({ offset: daysBetween(ws, w.date), position: w.position || 0, ...cleanCopy(w) })) });
+      clip.set({ type: 'week', label: `${isProg ? `semana ${daysBetween(start, ws) / 7 + 1} de ${P.program.name}` : `semana del ${fmtShort(ws)}`} (${list.length})`, data: list.map((w) => ({ offset: daysBetween(ws, w.date), position: w.position || 0, ...cleanCopy(w) })) });
       toast('Semana copiada'); draw();
     }));
     root.querySelectorAll('[data-pasteweek]').forEach((b) => b.addEventListener('click', async () => {
       const cp = clip.get(); if (!cp || cp.type !== 'week') return;
       const ws = b.dataset.pasteweek;
       try {
-        const saved = await ctx.store.saveWorkouts(cp.data.map(({ offset, ...w }) => ({ ...w, client_id: clientId, date: addDays(ws, offset) })));
+        const saved = await S.saveMany(cp.data.map(({ offset, ...w }) => ({ ...w, client_id: clientId, date: addDays(ws, offset) })));
         workouts.push(...saved); toast('Semana pegada'); draw();
       } catch (err) { toast(err.message, 'err'); }
     }));
@@ -474,8 +516,8 @@ async function renderCalendar(ctx, root, client, params) {
         const date = day.dataset.date;
         const pos = (byDate()[date] || []).length;
         try {
-          if (e.ctrlKey || e.altKey || e.metaKey) workouts.push(await ctx.store.saveWorkout({ ...cleanCopy(w), client_id: clientId, date, position: pos }));
-          else if (w.date !== date) Object.assign(w, await ctx.store.saveWorkout({ ...w, date, position: pos }));
+          if (e.ctrlKey || e.altKey || e.metaKey) workouts.push(await S.save({ ...cleanCopy(w), client_id: clientId, date, position: pos }));
+          else if (w.date !== date) Object.assign(w, await S.save({ ...w, date, position: pos }));
           draw();
         } catch (err) { toast(err.message, 'err'); }
       });
@@ -487,7 +529,7 @@ async function renderCalendar(ctx, root, client, params) {
   async function pasteOn(date) {
     const cp = clip.get(); if (!cp || cp.type !== 'workout') return;
     try {
-      workouts.push(await ctx.store.saveWorkout({ ...cleanCopy(cp.data), client_id: clientId, date, position: (byDate()[date] || []).length }));
+      workouts.push(await S.save({ ...cleanCopy(cp.data), client_id: clientId, date, position: (byDate()[date] || []).length }));
       menuDate = null; toast('Pegado'); draw();
     } catch (err) { toast(err.message, 'err'); }
   }
@@ -570,7 +612,7 @@ async function renderCalendar(ctx, root, client, params) {
     if (del) del.addEventListener('click', async () => {
       if (!await confirmDialog('¿Eliminar este entrenamiento? No se puede deshacer.', 'Eliminar')) return;
       try {
-        await ctx.store.deleteWorkout(d.id);
+        await S.del(d.id);
         workouts.splice(workouts.findIndex((x) => x.id === d.id), 1);
         editing = null; toast('Eliminado'); draw();
       } catch (err) { toast(err.message, 'err'); }
@@ -602,7 +644,7 @@ async function renderCalendar(ctx, root, client, params) {
           try { const ex = await ctx.store.saveExercise({ name: it.name.trim(), video_url: it.video_url, notes: '' }); lib.set(norm(ex.name), ex); exercises.push(ex); } catch { /* ya existe */ }
         }
       }
-      const w = await ctx.store.saveWorkout(d);
+      const w = await S.save(d);
       const i = workouts.findIndex((x) => x.id === w.id);
       if (i >= 0) workouts[i] = w; else workouts.push(w);
       editing = null; toast('Guardado'); draw();
