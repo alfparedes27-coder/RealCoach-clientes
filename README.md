@@ -43,6 +43,11 @@ En la app: **Clientes → + Agregar cliente** (nombre, correo, contraseña). Te 
 enviar por WhatsApp con el enlace y los datos de acceso. El cliente entra una vez y queda conectado; en
 el celular puede usar "Agregar a pantalla de inicio" para tenerla como app.
 
+**Clientes importados de TrueCoach:** entran "sin acceso a la app". Para que el cliente entre, abre su ficha
+y toca **Dar acceso a la app** (no uses "+ Agregar cliente", que crearía otro cliente sin su historial).
+Antes de usarlo la primera vez, ejecuta en Supabase → SQL Editor la parte **VERSIÓN 4** de `supabase/schema.sql`
+(o el archivo completo: se puede ejecutar de nuevo sin perder datos).
+
 Cambiar la contraseña de un cliente: Supabase → Authentication → Users → el usuario → Reset password / Update.
 
 ## Seguridad

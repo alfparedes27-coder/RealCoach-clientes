@@ -55,6 +55,34 @@ export async function createSupabaseStore(url, key) {
       await sb.from('profiles').update({ full_name }).eq('id', id);
       return { id, email, full_name, role: 'client', active: true };
     },
+    // Da acceso a un cliente importado (sin acceso): crea su cuenta y le pasa
+    // todo su historial en un solo paso. Si un intento anterior ya creó la
+    // cuenta con este correo y contraseña, la reutiliza.
+    async giveAccess(clientId, { full_name, email, password }) {
+      const tmp = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'realcoach-signup' } });
+      let accountId;
+      const up = await tmp.auth.signUp({ email: email.trim(), password, options: { data: { full_name } } });
+      const exists = (up.error && /already registered|already been registered/i.test(up.error.message || ''))
+        || (!up.error && up.data.user && Array.isArray(up.data.user.identities) && up.data.user.identities.length === 0);
+      if (exists) {
+        const si = await tmp.auth.signInWithPassword({ email: email.trim(), password });
+        if (si.error) throw new Error('Ya existe un usuario con ese correo y la contraseña no coincide. Usa otro correo, o la misma contraseña del intento anterior.');
+        accountId = si.data.user.id;
+      } else {
+        const data = check(up);
+        if (!data.session) throw new Error('La cuenta quedó pendiente de confirmar por correo. En Supabase desactiva "Confirm email" (Authentication → Sign In / Providers → Email) y confirma este usuario en Authentication → Users.');
+        accountId = data.user.id;
+      }
+      await tmp.auth.signOut();
+      try {
+        return check(await sb.rpc('link_client_access', { p_offline: clientId, p_account: accountId }));
+      } catch (e) {
+        if (/link_client_access|function .* does not exist|schema cache/i.test(e.message)) {
+          throw new Error('Falta actualizar la base de datos: en Supabase → SQL Editor ejecuta la parte "VERSIÓN 4" de schema.sql y vuelve a intentar con el mismo correo y contraseña.');
+        }
+        throw e;
+      }
+    },
 
     async listExercises() { return check(await sb.from('exercises').select('*').order('name')); },
     async saveExercise(ex) {

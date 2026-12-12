@@ -100,6 +100,10 @@ function addClientDialog(ctx) {
   m.el.querySelector('#f').addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
+    // Si ya está importado sin acceso, crear otro cliente dejaría su historial aparte.
+    const clients = ctx.cache.clients || await ctx.store.listClients();
+    const twin = clients.find((c) => c.has_access === false && norm(c.full_name) === norm(fd.full_name));
+    if (twin && !confirm(`Ya tienes a ${twin.full_name} importado sin acceso a la app.\n\nSi es la misma persona, cancela y usa "Dar acceso" en su ficha para que conserve su historial.\n\n¿Crear un cliente nuevo de todas formas?`)) return;
     const btn = e.target.querySelector('.btn.primary'); btn.disabled = true; btn.textContent = 'Creando…';
     try {
       await ctx.store.addClient(fd);
@@ -111,6 +115,42 @@ function addClientDialog(ctx) {
       m.el.querySelector('[data-done]').addEventListener('click', () => { m.close(); ctx.rerender(); });
     } catch (err) {
       btn.disabled = false; btn.textContent = 'Crear acceso';
+      toast(err.message, 'err');
+    }
+  });
+}
+
+// Cliente importado (sin acceso): crea su cuenta y conserva su historial.
+function giveAccessDialog(ctx, client) {
+  const pw = 'Real' + Math.floor(1000 + Math.random() * 9000);
+  const m = openModal(`<div class="modal-head"><h2>Dar acceso a la app</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+    <form class="modal-body form" id="f">
+      <p>${esc(client.full_name || '')} conservará todos sus entrenamientos, comentarios y fotos.</p>
+      <label>Correo<input name="email" type="email" required placeholder="cliente@correo.com" autocomplete="off"></label>
+      <label>Contraseña<input name="password" required minlength="6" value="${pw}"></label>
+      <p class="muted small">Tu cliente entrará con ese correo y esta contraseña.</p>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Dar acceso</button></div>
+    </form>`);
+  m.el.querySelector('#f').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    const name = client.full_name || fd.email;
+    const btn = e.target.querySelector('.btn.primary'); btn.disabled = true; btn.textContent = 'Creando…';
+    try {
+      const p = await ctx.store.giveAccess(client.id, { full_name: name, email: fd.email, password: fd.password });
+      ctx.cache.clients = null;
+      const msg = accessMessage(name, fd.email, fd.password);
+      m.el.querySelector('#f').outerHTML = `<div class="modal-body"><p class="ok-text">✓ Listo, ${esc(name)} ya tiene acceso y conserva su historial.</p>${shareBox(msg)}
+        <div class="modal-foot"><button class="btn primary" data-done>Terminar</button></div></div>`;
+      wireShare(m.el, msg);
+      // El cliente ahora vive en su cuenta nueva (otro identificador).
+      m.el.querySelector('[data-done]').addEventListener('click', () => {
+        m.close();
+        const next = `#/cliente/${p.id}`;
+        if (location.hash !== next) location.hash = next; else ctx.rerender();
+      });
+    } catch (err) {
+      btn.disabled = false; btn.textContent = 'Dar acceso';
       toast(err.message, 'err');
     }
   });
@@ -168,7 +208,8 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
     </nav>
     <div class="client-main">
       <div class="client-head"><h1 class="client-title">${esc(client.full_name || client.email)}
-        <button class="icon-btn" id="edit-client" title="Editar datos" aria-label="Editar datos del cliente">✎</button></h1>
+        <button class="icon-btn" id="edit-client" title="Editar datos" aria-label="Editar datos del cliente">✎</button>
+        ${client.has_access === false ? '<button class="btn sm primary" id="give-access">Dar acceso a la app</button>' : ''}</h1>
         ${client.notes ? `<p class="client-notes">${esc(client.notes)}</p>` : ''}</div>
       <div id="sec"><p class="muted">Cargando…</p></div>
     </div></div>`;
@@ -186,6 +227,8 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
     pop.querySelectorAll('.rail-list a[data-n]').forEach((a) => { a.hidden = q && !a.dataset.n.includes(q); });
   });
   view.querySelector('#edit-client').addEventListener('click', () => editClientDialog(ctx, client));
+  const ga = view.querySelector('#give-access');
+  if (ga) ga.addEventListener('click', () => giveAccessDialog(ctx, client));
 
   const el = view.querySelector('#sec');
   if (sec === 'comentarios') await renderCommentsSection(ctx, el, client);

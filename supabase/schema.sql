@@ -456,3 +456,72 @@ create unique index if not exists workouts_source_ref on public.workouts (source
 create or replace function public.ping()
 returns integer language sql stable security invoker set search_path = public as $$ select 1 $$;
 grant execute on function public.ping() to anon, authenticated;
+
+-- =====================================================================
+--  VERSIÓN 4 — dar acceso a un cliente importado sin perder su historial
+-- =====================================================================
+-- La app crea la cuenta del cliente (como en "Agregar cliente") y luego
+-- llama a esta función, que pasa todo lo del cliente importado a la cuenta
+-- nueva y borra el perfil viejo, todo en un solo paso.
+create or replace function public.link_client_access(p_offline uuid, p_account uuid)
+returns public.profiles
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  off public.profiles;
+  acc public.profiles;
+begin
+  if not public.is_coach() then
+    raise exception 'Solo el entrenador puede dar acceso.';
+  end if;
+  if p_offline = p_account then
+    raise exception 'La cuenta nueva y el cliente importado son el mismo.';
+  end if;
+
+  select * into off from public.profiles where id = p_offline for update;
+  if off.id is null or off.role <> 'client' or off.has_access then
+    raise exception 'Este cliente no existe o ya tiene acceso a la app.';
+  end if;
+
+  select * into acc from public.profiles where id = p_account for update;
+  if acc.id is null or acc.role <> 'client' or not acc.has_access
+     or not exists (select 1 from auth.users u where u.id = p_account) then
+    raise exception 'No encontré la cuenta nueva del cliente.';
+  end if;
+  -- Solo se une a una cuenta vacía, para no mezclar a dos clientes.
+  if exists (select 1 from public.workouts where client_id = p_account)
+     or exists (select 1 from public.client_photos where client_id = p_account) then
+    raise exception 'Ese correo ya pertenece a un cliente con entrenamientos o fotos. Usa otro correo.';
+  end if;
+
+  update public.workouts      set client_id   = p_account where client_id   = p_offline;
+  update public.client_photos set client_id   = p_account where client_id   = p_offline;
+  update public.client_photos set uploaded_by = p_account where uploaded_by = p_offline;
+  update public.comments      set author_id   = p_account where author_id   = p_offline;
+
+  update public.profiles
+     set full_name = coalesce(nullif(trim(off.full_name), ''), acc.full_name),
+         notes     = coalesce(off.notes, acc.notes),
+         source    = off.source,
+         active    = true
+   where id = p_account
+  returning * into acc;
+
+  delete from public.profiles where id = p_offline;
+  return acc;
+end;
+$$;
+revoke all on function public.link_client_access(uuid, uuid) from public, anon;
+grant execute on function public.link_client_access(uuid, uuid) to authenticated;
+
+-- Las fotos de un cliente importado quedan en la carpeta de su perfil viejo.
+-- El cliente puede verlas si la foto está registrada a su nombre.
+drop policy if exists "client photos read" on storage.objects;
+create policy "client photos read" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'client-photos'
+         and ((storage.foldername(name))[1] = auth.uid()::text
+              or public.is_coach()
+              or exists (select 1 from public.client_photos p
+                         where p.path = storage.objects.name and p.client_id = auth.uid())));
