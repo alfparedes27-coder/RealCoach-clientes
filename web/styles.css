@@ -520,7 +520,7 @@ textarea { resize: vertical; }
    ficha del cliente), panel al lado del calendario y parrilla de 7 columnas
    con desplazamiento continuo.
    ===================================================================== */
-.client-area { --rail-w: 58px; --panel-w: 0px; display: grid; grid-template-columns: var(--rail-w) var(--panel-w) minmax(0, 1fr); height: calc(100vh - 56px); overflow: hidden; }
+.client-area { --rail-w: 58px; --panel-w: 0px; display: grid; grid-template-columns: var(--rail-w) var(--panel-w) minmax(0, 1fr); height: calc(100vh - 58px); overflow: hidden; }
 .client-area.rail-open { --rail-w: 236px; }
 .client-area.has-panel .cpanel { display: flex; }
 .crail { position: relative; background: #1a1f2b; color: #c9ced8; display: flex; flex-direction: column; padding: .5rem 0; overflow-y: auto; overflow-x: hidden; z-index: 15; scrollbar-width: none; }
@@ -728,3 +728,4 @@ kbd { background: #f1f2ee; border: 1px solid var(--line); border-bottom-width: 2
 .calx .tc-mark::before, .calx .tc-mark::after { display: none; }
 .calx .cal-day.is-active { box-shadow: none; }
 .calx .cal-day.is-active .day-top { background: #d9e4ff; }
+.tc-mark svg { stroke-width: 3.2; }
