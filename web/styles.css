@@ -227,21 +227,6 @@ textarea { resize: vertical; }
 .seg.on.no { background: var(--red); border-color: var(--red); }
 .seg-group { display: inline-flex; gap: .25rem; }
 
-@media (max-width: 900px) {
-  .client-area { grid-template-columns: 1fr; }
-  .rail { position: sticky; top: 0; height: auto; flex-direction: row; overflow-x: auto; padding: .3rem; gap: .1rem; }
-  .rail-btn { flex: none; min-width: 74px; font-size: .66rem; }
-  .rail-sep { width: 1px; height: auto; margin: .4rem .1rem; }
-  .rail-pop { position: fixed; left: .5rem; right: .5rem; top: 110px; width: auto; }
-  .client-main { padding: .8rem .7rem 4rem; }
-  .cal-dayheads { display: none; }
-  .cal-row { grid-template-columns: 1fr !important; border: 0; background: none; gap: .4rem; }
-  .cal-day { min-height: 0; border: 1px solid var(--line); border-radius: 10px; }
-  .cal-dname { display: inline; }
-  .tc-card { font-size: .88rem; }
-  .tc-title { font-size: .95rem; }
-}
-
 /* ---------- Ventanas (modales) ---------- */
 .modal-wrap { position: fixed; inset: 0; z-index: 50; background: rgba(12, 15, 22, .55); display: flex; align-items: center; justify-content: center; padding: 1rem; }
 .modal { background: var(--card); border-radius: 18px; width: 100%; max-width: 520px; max-height: calc(100vh - 2rem); display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0, 0, 0, .25); }
@@ -529,3 +514,217 @@ textarea { resize: vertical; }
   .program-page .sync { margin-left: 0; }
   .program-page .prog-top { grid-template-columns: 1fr 1fr; }
 }
+
+/* =====================================================================
+   CLIENTE estilo TrueCoach: barra lateral de íconos (se expande con la
+   ficha del cliente), panel al lado del calendario y parrilla de 7 columnas
+   con desplazamiento continuo.
+   ===================================================================== */
+.client-area { --rail-w: 58px; --panel-w: 0px; display: grid; grid-template-columns: var(--rail-w) var(--panel-w) minmax(0, 1fr); height: calc(100vh - 56px); overflow: hidden; }
+.client-area.rail-open { --rail-w: 236px; }
+.client-area.has-panel .cpanel { display: flex; }
+.crail { position: relative; background: #1a1f2b; color: #c9ced8; display: flex; flex-direction: column; padding: .5rem 0; overflow-y: auto; overflow-x: hidden; z-index: 15; scrollbar-width: none; }
+.crail-head { display: flex; flex-direction: column; align-items: center; padding: 0 .4rem .5rem; }
+.crail-av { width: 38px; height: 38px; border-radius: 999px; border: 0; background: #3a4152; color: #fff; font-weight: 800; font-size: .8rem; cursor: pointer; flex: none; }
+.crail-info { display: none; width: 100%; }
+.rail-open .crail-head { align-items: flex-start; flex-direction: row; gap: .7rem; padding: .5rem .8rem .8rem; border-bottom: 1px solid rgba(255, 255, 255, .08); margin-bottom: .4rem; }
+.rail-open .crail-av { width: 56px; height: 56px; font-size: 1.05rem; }
+.rail-open .crail-info { display: block; min-width: 0; }
+.crail-name { color: #fff; font-weight: 700; line-height: 1.2; margin-bottom: .25rem; overflow-wrap: anywhere; }
+.due { display: inline-block; background: #e8723a; color: #fff; font-size: .72rem; font-weight: 800; border-radius: 6px; padding: .05rem .45rem; }
+.due.later { background: #3a4152; }
+.due.none { background: transparent; border: 1px solid #5a6275; color: #c9ced8; }
+.crail-stats { margin-top: .45rem; font-size: .74rem; display: grid; gap: .25rem; }
+.crail-stats div { display: flex; align-items: center; gap: .35rem; }
+.crail-stats .rates b { font-weight: 800; }
+.rates .good { color: #3ccf8e; } .rates .mid { color: #f2b33d; } .rates .bad { color: #ff6b5e; }
+.crail-tab { display: flex; align-items: center; gap: .75rem; width: 100%; background: none; border: 0; color: #c9ced8; padding: .62rem 0; justify-content: center; cursor: pointer; font-size: .88rem; font-weight: 600; text-align: left; }
+.crail-tab span { display: none; white-space: nowrap; }
+.rail-open .crail-tab { justify-content: flex-start; padding: .6rem 1rem; }
+.rail-open .crail-tab span { display: inline; }
+.crail-tab:hover { background: rgba(255, 255, 255, .07); color: #fff; }
+.crail-tab.on { background: rgba(255, 255, 255, .1); color: #fff; box-shadow: inset 3px 0 0 var(--accent); }
+.crail-sep { height: 1px; width: 14px; background: rgba(255, 255, 255, .22); margin: .35rem auto; }
+.rail-open .crail-sep { width: auto; margin: .35rem 1rem; }
+.crail .grow { flex: 1; }
+.crail-toggle { width: 34px; height: 34px; margin: .4rem auto .2rem; border-radius: 999px; border: 0; background: #3a4152; color: #fff; font-size: 1.1rem; cursor: pointer; }
+.rail-open .crail-toggle { margin-left: auto; margin-right: .8rem; }
+.crail .rail-pop { position: fixed; left: 64px; top: 70px; }
+.rail-open .crail .rail-pop { left: 242px; }
+
+.cpanel { display: none; flex-direction: column; background: var(--card); border-right: 1px solid var(--line); min-width: 0; overflow: hidden; }
+.cpanel-head { display: flex; align-items: center; justify-content: space-between; padding: .8rem 1rem .3rem; }
+.cpanel-head h2 { margin: 0; font-size: 1.3rem; }
+.cpanel-body { flex: 1; overflow-y: auto; padding: .4rem 1rem 1.5rem; }
+.cpanel-body .page { padding: 0; max-width: none; }
+.cpanel-body .page-head h1 { display: none; }
+
+.client-main { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 0; overflow: hidden; }
+.client-main #cal { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+
+/* Barra superior del calendario */
+.cal-nav { display: flex; align-items: center; gap: .35rem; padding: .55rem .8rem; border-bottom: 1px solid var(--line); background: var(--bg); }
+.cal-nav .cal-month { margin: 0 0 0 .4rem; font-size: 1.45rem; font-weight: 800; white-space: nowrap; }
+.today-wrap { position: relative; display: inline-flex; }
+.today-wrap .cal-today { border-radius: 8px 0 0 8px; }
+.today-wrap .cal-caret { border-radius: 0 8px 8px 0; border-left: 0; padding-left: .45rem; padding-right: .45rem; }
+.jump-input { position: absolute; left: 0; top: 100%; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.settings-pop { right: 0; left: auto; min-width: 220px; padding: .6rem .8rem; }
+.settings-pop label { display: flex; align-items: center; gap: .5rem; padding: .3rem 0; font-size: .9rem; cursor: pointer; }
+.settings-pop input { width: auto; }
+.pop-title { font-weight: 800; margin-bottom: .3rem; }
+.keys h3 { margin: .6rem 0 .3rem; font-size: 1rem; }
+.key-row { display: flex; justify-content: space-between; gap: 1rem; padding: .25rem 0; border-bottom: 1px solid var(--line); font-size: .9rem; }
+kbd { background: #f1f2ee; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 0 .4rem; font-family: inherit; font-size: .8rem; white-space: nowrap; }
+
+/* Zona con desplazamiento: 7 columnas siempre; si no caben, se desplaza de lado (como TrueCoach) */
+.calx { flex: 1; overflow: auto; font-size: 16px; padding: 0 .6rem 4.5rem; background: var(--bg); }
+.calx.size-l { font-size: 18px; } .calx.size-s { font-size: 14px; }
+.calx.prog { overflow-x: auto; overflow-y: visible; padding: 0 0 .5rem; background: transparent; }
+.calx-inner { min-width: 1180px; }
+.calx .cal-dayheads { position: sticky; top: 0; z-index: 6; display: grid; background: var(--bg); border-bottom: 1px solid var(--line); }
+.calx .cal-dayheads span { text-align: center; font-size: .78em; font-weight: 800; letter-spacing: .06em; color: var(--ink-2); padding: .35rem 0; }
+.calx .cal-week { margin: 0; }
+.calx .cal-row { display: grid; border-top: 0; border-left: 1px solid var(--line); background: var(--line); gap: 0; transition: grid-template-columns .15s; }
+.calx .cal-day { position: relative; background: #f7f8f5; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); min-height: 170px; padding: 0; display: flex; flex-direction: column; min-width: 0; border-radius: 0; }
+.calx .cal-day.is-past { background: #f1f2ee; }
+.calx .cal-day.is-today { background: #f3f7ff; box-shadow: none; }
+.calx .cal-day.is-active { box-shadow: inset 0 0 0 1.5px var(--blue); }
+.calx .cal-day.drop { background: #f8fde6; box-shadow: inset 0 0 0 2px var(--accent); }
+.day-top { display: flex; align-items: center; justify-content: flex-end; gap: .1rem; background: #e6e8e2; border-bottom: 1px solid var(--line); min-height: 1.75em; padding: 0 .25rem; }
+.day-ico { display: inline-flex; align-items: center; justify-content: center; width: 1.6em; height: 1.6em; border: 0; background: none; color: #8b919c; cursor: pointer; border-radius: 5px; padding: 0; }
+.day-ico:hover { color: var(--ink); background: rgba(0, 0, 0, .06); }
+.day-ico.note.has svg { fill: currentColor; }
+.c-red { color: #e5484d !important; } .c-orange { color: #f2803a !important; } .c-yellow { color: #d9a400 !important; }
+.c-green { color: #2e9977 !important; } .c-blue { color: #2f6fe0 !important; } .c-purple { color: #8a54d6 !important; }
+.day-num { border: 0; background: none; font-weight: 700; font-size: .85em; color: var(--ink-2); padding: 0 .15rem; cursor: pointer; display: inline-flex; align-items: center; gap: .2rem; }
+.is-today .day-num .dn { background: var(--blue); color: #fff; border-radius: 999px; min-width: 1.5em; height: 1.5em; display: inline-flex; align-items: center; justify-content: center; }
+.prog .day-num { font-weight: 800; }
+.calx .cal-cards { display: flex; flex-direction: column; gap: 1px; padding: 1px 0; }
+.prog-week-lbl { font-size: .72em; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: .4rem .2rem .2rem; }
+
+/* Burbuja de acciones del día (aparece al pasar el cursor por un día vacío) */
+.day-bubble { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px; margin: .8rem .7rem 0; border-radius: 6px; overflow: hidden; opacity: 0; transition: opacity .1s; }
+.cal-day.is-empty:hover .day-bubble, .cal-day:not(.is-empty) .day-bubble { opacity: 1; }
+.cal-day:not(.is-empty) .day-bubble { margin: .3rem .4rem .4rem; }
+.day-bubble button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .1rem; height: 50px; border: 0; background: #e3e5df; color: #6b7280; cursor: pointer; font-size: .68em; font-weight: 700; }
+.day-bubble button:hover:not(:disabled) { background: #d3d7cd; color: var(--ink); }
+.day-bubble button:disabled { opacity: .45; cursor: default; }
+
+/* Tarjeta del entrenamiento */
+.calx .tc-card { background: #fff; border: 0; border-radius: 0; box-shadow: none; padding: 0 0 .25rem; font-size: .8em; line-height: 1.3; cursor: pointer; }
+.calx .tc-card:hover { background: #fdfdfb; box-shadow: inset 0 0 0 1px #cfd5c4; }
+.calx .tc-head { display: flex; align-items: flex-start; gap: .35rem; padding: .45rem .3rem .3rem .55rem; margin: 0; }
+.tc-check { width: 1.15em !important; height: 1.15em; flex: none; margin: .15em 0 0 !important; padding: 0 !important; accent-color: var(--blue); cursor: pointer; }
+.calx .tc-title { font-weight: 700; font-size: 1.12em; flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
+.calx .st-done .tc-title { color: var(--green); }
+.calx .st-missed .tc-title { color: var(--red); }
+.calx .tc-ico.copy { opacity: 0; }
+.calx .tc-card:hover .tc-ico.copy { opacity: 1; }
+.calx .tc-ico.drag { cursor: grab; color: #9aa0a9; }
+.tc-intro, .tc-warm, .tc-cool { color: var(--ink-2); padding: .1rem .55rem .35rem; font-size: .95em; }
+.tc-warm { border-bottom: 1px solid var(--line); margin-bottom: .2rem; }
+.tc-cool { border-top: 1px solid var(--line); margin-top: .2rem; padding-top: .3rem; }
+.tc-group { background: #f3f4f0; margin: 0 0 .5rem; padding: .1rem 0; }
+.tc-group.linked { border-left: 3px solid #a9b1c2; }
+.calx .tc-ex { display: flex; gap: .3rem; padding: .45rem .55rem .45rem .4rem; }
+.calx .tc-ex.ss, .calx .tc-ex.ss-start { border: 0; }
+.tc-mark { width: 12px; flex: none; padding-top: .15em; }
+.tc-mark i { display: inline-flex; }
+.tc-mark i.ok { color: var(--green); } .tc-mark i.no { color: var(--red); }
+.calx .tc-ex-name { font-weight: 700; font-size: 1.05em; }
+.calx .tc-rx { color: var(--ink-2); font-size: .95em; }
+.tc-result { background: #e3f6ea; color: #13532f; border-radius: 5px; padding: .3rem .45rem; margin-top: .25rem; font-size: .92em; }
+.tc-ccomment { background: #eaf0ff; padding: .5rem .55rem; margin: .2rem 0 0; font-size: .92em; }
+.calx .tc-foot { padding: 0 .55rem; }
+.calx .tc-card.rest { background: #fff; border: 0; }
+.calx .tc-card.rest .tc-title { color: var(--ink); }
+.calx .tc-card.selected { background: #eaf0ff; box-shadow: inset 0 0 0 1.5px var(--blue); }
+.calx .tc-card.editing { margin: 2px; border: 2px solid var(--accent); border-radius: 8px; padding: .55rem; font-size: .86em; }
+.calx .tc-card.editing.dirty { border-color: #f2803a; background: #fff8f2; }
+.calx.truncate .tc-card:not(.editing) .tc-rx, .calx.truncate .tc-card:not(.editing) .tc-intro,
+.calx.truncate .tc-card:not(.editing) .tc-warm, .calx.truncate .tc-card:not(.editing) .tc-cool { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.load-more { display: block; width: 100%; background: none; border: 0; color: var(--muted); font-size: .8rem; padding: .5rem; cursor: pointer; }
+.load-more:hover { color: var(--ink); }
+
+/* Barra de selección (abajo, como TrueCoach) */
+.sel-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 12; display: flex; align-items: center; gap: .6rem; padding: .6rem 1rem; background: #1a1f2b; color: #fff; box-shadow: 0 -6px 20px rgba(0, 0, 0, .18); }
+.sel-bar[hidden] { display: none; }
+.sel-x { width: 30px; height: 30px; border-radius: 6px; border: 0; background: #fff; color: #1a1f2b; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.sel-n { background: #85bfeb; color: #0d2a4a; font-weight: 800; border-radius: 999px; min-width: 1.6rem; height: 1.6rem; display: inline-flex; align-items: center; justify-content: center; font-size: .85rem; }
+.sel-lbl { display: flex; flex-direction: column; font-weight: 800; font-size: .8rem; letter-spacing: .04em; line-height: 1.2; }
+.sel-lbl .linkish { color: #c9ced8; font-weight: 500; letter-spacing: 0; text-align: left; padding: 0; }
+.sel-act { width: 40px; height: 40px; border-radius: 8px; border: 0; background: rgba(255, 255, 255, .08); color: #fff; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.sel-act:hover { background: rgba(255, 255, 255, .18); }
+.sel-act.danger:hover { background: var(--red); }
+
+/* Notas privadas */
+.notes-top { margin: .4rem 0 .8rem; }
+.notes-top input { flex: 1; }
+.notes { display: grid; gap: .6rem; }
+.note-card { background: #f6f7f4; border: 1px solid var(--line); border-radius: 10px; padding: .6rem .8rem; }
+.note-head { display: flex; align-items: center; gap: .35rem; font-weight: 700; border-bottom: 1px solid var(--line); padding-bottom: .4rem; margin-bottom: .4rem; }
+.note-head .flag svg { fill: currentColor; }
+.note-colors { display: flex; gap: .5rem; margin: .2rem 0 .6rem; }
+.nc { display: inline-flex !important; margin: 0 !important; cursor: pointer; }
+.nc input { position: absolute; opacity: 0; width: 1px; }
+.nc span { width: 26px; height: 26px; border-radius: 999px; background: currentColor; display: inline-block; box-shadow: 0 0 0 2px #fff, 0 0 0 3px transparent; }
+.nc input:checked + span { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--ink); }
+
+/* Imprimir solo lo seleccionado */
+@media print {
+  body.print-sel * { visibility: hidden; }
+  body.print-sel .print-me, body.print-sel .print-me * { visibility: visible; }
+  body.print-sel .print-me { break-inside: avoid; }
+}
+
+/* Teléfono: lista por días (no cabe la parrilla) */
+@media (max-width: 600px) {
+  .client-area, .client-area.rail-open { grid-template-columns: 1fr; height: auto; overflow: visible; }
+  .crail { flex-direction: row; overflow-x: auto; padding: .2rem; position: sticky; top: 0; }
+  .crail-head { padding: 0 .3rem; }
+  .rail-open .crail-info, .crail-toggle, .crail .grow { display: none !important; }
+  .crail-tab { width: auto; padding: .5rem .7rem; flex: none; }
+  .crail-sep { width: 1px; height: auto; margin: .4rem .1rem; }
+  .crail .rail-pop { position: fixed; left: .5rem; right: .5rem; top: 110px; width: auto; }
+  .client-area.has-panel .cpanel { position: fixed; inset: 56px 0 0 0; z-index: 40; }
+  .client-main { overflow: visible; }
+  .calx { overflow: visible; height: auto !important; }
+  .calx-inner { min-width: 0; }
+  .calx .cal-dayheads { display: none; }
+  .calx .cal-row { grid-template-columns: 1fr !important; background: none; border: 0; gap: .4rem; margin-bottom: .4rem; }
+  .calx .cal-day { min-height: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .calx .cal-day.is-empty .day-bubble { display: none; }
+  .cal-nav .cal-month { font-size: 1.1rem; }
+}
+.day-top .dname { display: none; margin-right: auto; font-weight: 800; font-size: .8em; color: var(--ink-2); text-transform: uppercase; }
+@media (max-width: 600px) { .day-top .dname { display: inline; } }
+
+/* Lista de clientes (tabla como TrueCoach) */
+.ctabs { display: flex; gap: 1rem; margin: .2rem 0 .6rem; }
+.ctabs button { background: none; border: 0; font-weight: 700; color: var(--muted); padding: .3rem 0; cursor: pointer; border-bottom: 2px solid transparent; }
+.ctabs button.on { color: var(--ink); border-bottom-color: var(--ink); }
+.ctabs .cnt { display: inline-block; background: #e6e8e2; border-radius: 999px; padding: 0 .45rem; font-size: .75rem; margin-left: .2rem; }
+.ctable { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); margin-top: .6rem; }
+.crow { display: grid; grid-template-columns: minmax(180px, 2fr) 1.1fr 1.3fr 1fr 44px; gap: .6rem; align-items: center; padding: .55rem 1rem; border-top: 1px solid var(--line); }
+.cth { border-top: 0; background: var(--dark); color: #fff; border-radius: var(--radius) var(--radius) 0 0; padding: .5rem 1rem; font-size: .88rem; font-weight: 700; }
+.cth button { background: none; border: 0; color: #fff; font-weight: 700; padding: 0; text-align: left; cursor: pointer; display: flex; flex-direction: column; font-size: .88rem; }
+.cth small { font-weight: 500; opacity: .7; font-size: .7rem; }
+.cname { display: flex; align-items: center; gap: .55rem; font-weight: 700; color: var(--ink); text-decoration: none; }
+.cname:hover { text-decoration: underline; }
+.due-chip { display: inline-block; background: #e8723a; color: #fff; font-size: .75rem; font-weight: 800; border-radius: 6px; padding: .1rem .5rem; }
+.due-chip.later { background: #e6e8e2; color: var(--ink-2); }
+.due-chip.none { background: var(--amber-bg); color: var(--amber); }
+.rates3 { display: flex; gap: .9rem; font-size: .9rem; }
+.rates3 .good { color: var(--green); } .rates3 .mid { color: var(--amber); } .rates3 .bad { color: var(--red); } .rates3 .na { color: var(--muted); }
+.chip.ok { background: var(--green-bg); color: var(--green); }
+.pad { padding: 1rem; }
+@media (max-width: 760px) { .crow { grid-template-columns: 1fr auto 40px; } .crow > :nth-child(3), .crow > :nth-child(4) { display: none; } .cth { display: none; } }
+.client-area > .crail { grid-column: 1; grid-row: 1; }
+.client-area > .cpanel { grid-column: 2; grid-row: 1; }
+.client-area > .client-main { grid-column: 3; grid-row: 1; }
+@media (max-width: 600px) { .client-area > .crail, .client-area > .client-main { grid-column: 1; grid-row: auto; } }
+.calx .tc-mark { width: 12px; height: auto; border-radius: 0; background: none; margin-top: 0; padding-top: .2em; }
+.calx .tc-mark::before, .calx .tc-mark::after { display: none; }
+.calx .cal-day.is-active { box-shadow: none; }
+.calx .cal-day.is-active .day-top { background: #d9e4ff; }

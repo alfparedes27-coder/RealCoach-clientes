@@ -2,7 +2,7 @@
 // lista (días, nombre, etiquetas, activos, Asignar a cliente, ⋯),
 // y cada programa con la misma parrilla del calendario (Semana N / Día N).
 import { esc, today, addDays, fmtShort, norm, toast, openModal, confirmDialog, icon } from './util.js';
-import { renderCalendar } from './coach.js';
+import { renderCalendar } from './calendar.js';
 
 const daysOf = (p) => Math.max(0, ...(p.program_workouts || []).map((w) => w.day));
 const activeOf = (p, t = today()) => (p.program_assignments || []).filter((a) => a.end_date >= t);

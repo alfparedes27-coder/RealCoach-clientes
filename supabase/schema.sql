@@ -578,3 +578,23 @@ grant execute on function public.unassign_program(uuid) to authenticated;
 
 -- Permisos de tabla (las políticas de arriba deciden quién ve qué).
 grant select, insert, update, delete on public.programs, public.program_workouts, public.program_assignments to authenticated;
+
+-- =====================================================================
+--  VERSIÓN 5 — Notas privadas por cliente (como "Notes" de TrueCoach)
+-- =====================================================================
+create table if not exists public.client_notes (
+  id          uuid primary key default gen_random_uuid(),
+  client_id   uuid not null references public.profiles(id) on delete cascade,
+  due         date not null,
+  body        text not null check (length(body) <= 4000),
+  color       text not null default 'green' check (color in ('red','orange','yellow','green','blue','purple')),
+  source_ref  text unique,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+create index if not exists client_notes_client_due on public.client_notes (client_id, due);
+alter table public.client_notes enable row level security;
+drop policy if exists client_notes_all on public.client_notes;
+create policy client_notes_all on public.client_notes for all to authenticated
+  using (public.is_coach()) with check (public.is_coach());
+grant select, insert, update, delete on public.client_notes to authenticated;

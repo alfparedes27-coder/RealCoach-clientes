@@ -53,7 +53,7 @@ async function route() {
       else if (parts[0] === 'programa' && parts[1]) await renderProgram(ctx, view, parts[1], params);
       else if (parts[0] === 'actividad') await renderActivity(ctx, view);
       else if (parts[0] === 'importar') await renderImporter(ctx, view);
-      else await renderClients(ctx, view);
+      else await renderClients(ctx, view, params);
     } else {
       if (parts[0] === 'entreno' && parts[1]) await renderClientWorkout(ctx, view, parts[1]);
       else if (parts[0] === 'historial') await renderClientHistory(ctx, view);

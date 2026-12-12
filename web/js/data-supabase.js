@@ -169,6 +169,24 @@ export async function createSupabaseStore(url, key) {
       await sb.storage.from(PHOTOS).remove([photo.path]);
     },
 
+    // ---------- Notas privadas ----------
+    async listNotes(clientId) { return check(await sb.from('client_notes').select('*').eq('client_id', clientId).order('due', { ascending: false })); },
+    async saveNote(n) {
+      const row = { client_id: n.client_id, due: n.due, body: n.body, color: n.color || 'green', updated_at: new Date().toISOString() };
+      if (n.id) return check(await sb.from('client_notes').update(row).eq('id', n.id).select().single());
+      return check(await sb.from('client_notes').insert(row).select().single());
+    },
+    async deleteNote(id) { check(await sb.from('client_notes').delete().eq('id', id)); },
+    async importNotes(rows) {
+      for (let i = 0; i < rows.length; i += 200) check(await sb.from('client_notes').upsert(rows.slice(i, i + 200), { onConflict: 'source_ref', ignoreDuplicates: true }));
+      return rows.length;
+    },
+    async countCompleted(clientId) {
+      const { count, error } = await sb.from('workouts').select('id', { count: 'exact', head: true }).eq('client_id', clientId).not('completed_at', 'is', null);
+      if (error) throw new Error(friendly(error));
+      return count;
+    },
+
     // ---------- Programas ----------
     async listPrograms() {
       return check(await sb.from('programs')

@@ -1,0 +1,845 @@
+// CALENDARIO tipo TrueCoach: parrilla de 7 columnas con desplazamiento continuo,
+// tira superior de cada día (⊕ · nota · número), burbuja de acciones al pasar
+// el cursor por un día vacío, casillas para seleccionar y barra de acciones,
+// edición dentro de la celda y atajos de teclado.
+// La misma parrilla se usa para un programa (P = { program, onChange }): ahí el
+// "día N" se dibuja como una fecha ficticia que empieza un lunes (2001-01-01).
+import {
+  esc, uid, today, addDays, startOfWeek, daysBetween, fmtShort, fmtDateTime, dayNum, monthName,
+  computeLabels, itemRx, parseSets, youtubeSearchUrl, norm, workoutStatus, MISS_REASONS,
+  toast, openModal, confirmDialog, openVideoModal, icon, autoGrow,
+} from './util.js';
+
+const CLIP_KEY = 'realcoach-clipboard';
+const PREF_KEY = 'realcoach-cal-prefs';
+export const DAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+const PROG_BASE = '2001-01-01';
+export const NOTE_COLORS = { red: 'Rojo', orange: 'Naranja', yellow: 'Amarillo', green: 'Verde', blue: 'Azul', purple: 'Morado' };
+
+// ---------- Portapapeles (copiar / cortar / pegar, también entre clientes) ----------
+export const clip = {
+  get() {
+    let c; try { c = JSON.parse(localStorage.getItem(CLIP_KEY)); } catch { c = null; }
+    if (!c) return null;
+    if (c.type === 'workout') return { type: 'multi', label: c.label, data: [{ offset: 0, ...c.data }] };
+    if (c.type === 'week') return { type: 'multi', label: c.label, data: c.data };
+    return c;
+  },
+  set(v) { try { localStorage.setItem(CLIP_KEY, JSON.stringify(v)); } catch { /* */ } },
+  clear() { try { localStorage.removeItem(CLIP_KEY); } catch { /* */ } },
+};
+const prefs = {
+  get() { try { return { size: '', truncate: false, results: true, comments: true, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { return { size: '', truncate: false, results: true, comments: true }; } },
+  set(p) { try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* */ } },
+};
+
+export function normItem(it) {
+  return { id: it.id || uid(), kind: it.kind || 'exercise', name: it.name || '', video_url: it.video_url || '', rx: itemRx(it), linked: !!it.linked };
+}
+export const cleanCopy = (w) => ({
+  kind: w.kind || 'workout', title: w.title || '', notes: w.notes || '', warmup: w.warmup || '', cooldown: w.cooldown || '',
+  items: (w.items || []).map((it) => ({ ...normItem(it), id: uid() })),
+});
+export function libraryMap(exercises) { const m = new Map(); for (const e of exercises) m.set(norm(e.name), e); return m; }
+export const firstName = (c) => ((c && (c.full_name || c.email)) || 'Cliente').split(' ')[0];
+
+// ---------- Hilos de comentarios ----------
+export function threadHTML(list, client, workoutId, itemId, { compact = false } = {}) {
+  const msgs = list.map((c) => `<div class="cmt ${c.author_role === 'coach' ? 'me' : ''}">
+      <span class="cmt-who">${c.author_role === 'coach' ? 'Tú' : esc(firstName(client))}</span>
+      <span class="cmt-body pre">${esc(c.body)}</span>
+      <span class="cmt-time">${esc(fmtDateTime(c.created_at))}</span></div>`).join('');
+  return `<div class="thread ${compact ? 'compact' : ''}" data-w="${esc(workoutId)}" data-item="${esc(itemId || '')}">
+    ${msgs}
+    <div class="cmt-new"><textarea rows="1" placeholder="${itemId ? 'Comentario sobre este ejercicio…' : 'Comentario sobre el entrenamiento…'}"></textarea>
+      <button class="btn sm" data-send>Enviar</button></div></div>`;
+}
+export function wireThreads(root, ctx, onAdded) {
+  root.querySelectorAll('.thread').forEach((th) => {
+    const ta = th.querySelector('textarea');
+    const btn = th.querySelector('[data-send]');
+    ta.addEventListener('input', () => autoGrow(ta));
+    const send = async () => {
+      const body = ta.value.trim(); if (!body) return;
+      btn.disabled = true;
+      try {
+        const c = await ctx.store.addComment({ workout_id: th.dataset.w, item_id: th.dataset.item || null, body });
+        ta.value = ''; onAdded(c);
+      } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
+    };
+    btn.addEventListener('click', send);
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
+  });
+}
+
+const SHORTCUTS = [
+  ['Calendario', [['Nuevo / editar entrenamiento', 'Enter'], ['Elegir día activo', 'clic en el número del día'], ['Seleccionar semana', 'Ctrl + A'],
+    ['Seleccionar entrenamiento', 'casilla'], ['Quitar selección', 'Ctrl + D'], ['Nuevo entrenamiento', 'Ctrl + N'], ['Día de descanso', 'Ctrl + R'],
+    ['Cortar', 'Ctrl + X'], ['Copiar', 'Ctrl + C'], ['Pegar en el día activo', 'Ctrl + V'], ['Nota del día', 'Ctrl + B']]],
+  ['Entrenamiento', [['Guardar', 'Ctrl + Enter'], ['Cerrar', 'Esc'], ['Nuevo ejercicio', 'Shift + Enter'], ['Nuevo circuito', 'Ctrl + Shift + Enter'], ['Superset', 'Ctrl + Shift + K']]],
+];
+
+// =====================================================================
+export async function renderCalendar(ctx, root, client, params, P = null) {
+  const isProg = !!P;
+  const clientId = client ? client.id : null;
+  const toD = (day) => addDays(PROG_BASE, day - 1);
+  const toDay = (date) => daysBetween(PROG_BASE, date) + 1;
+  const t = isProg ? '1900-01-01' : today();
+  const pf = prefs.get();
+
+  // Rango cargado (en el cliente se amplía al desplazarse, como TrueCoach).
+  const anchor = params.get('d') || t;
+  let start = isProg ? PROG_BASE : addDays(startOfWeek(anchor), -21);
+  let nWeeks = isProg ? 1 : 9;
+  const [loaded, exercises, notesList] = await Promise.all([
+    isProg ? ctx.store.listProgramWorkouts(P.program.id).then((l) => l.map((w) => ({ ...w, date: toD(w.day) })))
+      : ctx.store.listWorkouts(clientId, start, addDays(start, nWeeks * 7 - 1)),
+    ctx.cache.exercises ? Promise.resolve(ctx.cache.exercises) : ctx.store.listExercises(),
+    isProg || !ctx.store.listNotes ? Promise.resolve([]) : ctx.store.listNotes(clientId).catch(() => []),
+  ]);
+  const workouts = loaded;
+  let notes = notesList;
+  ctx.cache.exercises = exercises;
+  let comments = isProg ? [] : await ctx.store.listComments(workouts.map((w) => w.id));
+  const lib = libraryMap(exercises);
+  if (isProg) nWeeks = Math.max(P.program.weeks || 1, ...workouts.map((w) => Math.ceil(w.day / 7)));
+  const statusOf = (w) => (isProg ? (w.kind === 'rest' ? { key: 'rest', text: 'Descanso' } : { key: 'pending', text: '' }) : workoutStatus(w));
+
+  let editing = null;      // { draft, dirty, isNew, openThreads }
+  let bubbleDate = null;   // día con la burbuja ⊕ abierta (días con entrenamientos)
+  let activeDate = isProg ? null : t;
+  const sel = new Set();
+  let loadingMore = false;
+
+  // ---------- Guardar / borrar ----------
+  const fromProg = (o) => ({ ...o, date: toD(o.day) });
+  const S = isProg ? {
+    async save(w) {
+      const { date, ...r } = w;
+      const out = await ctx.store.saveProgramWorkout({ ...r, program_id: P.program.id, day: toDay(date) });
+      if (P.program.sync_enabled && w.id) await ctx.store.syncProgramWorkout(out);
+      if (P.onChange) P.onChange();
+      return fromProg(out);
+    },
+    async saveMany(list) {
+      const out = await ctx.store.saveProgramWorkouts(list.map(({ date, ...r }) => ({ ...r, program_id: P.program.id, day: toDay(date) })));
+      if (P.onChange) P.onChange();
+      return out.map(fromProg);
+    },
+    async del(id) {
+      if (P.program.sync_enabled) await ctx.store.syncProgramWorkout({ id }, true);
+      await ctx.store.deleteProgramWorkout(id);
+      if (P.onChange) P.onChange();
+    },
+  } : {
+    save: (w) => ctx.store.saveWorkout(w),
+    saveMany: (l) => ctx.store.saveWorkouts(l),
+    del: (id) => ctx.store.deleteWorkout(id),
+  };
+
+  const byDate = () => { const m = {}; for (const w of workouts) (m[w.date] = m[w.date] || []).push(w); for (const k in m) m[k].sort((a, b) => (a.position || 0) - (b.position || 0)); return m; };
+  const commentsFor = (wid, itemId) => comments.filter((c) => c.workout_id === wid && (itemId === undefined || (c.item_id || null) === (itemId || null)));
+  const noteOn = (date) => notes.find((n) => n.due === date);
+  const end = () => addDays(start, nWeeks * 7 - 1);
+
+  // ---------- Estructura fija: barra superior + zona con desplazamiento ----------
+  root.innerHTML = `${isProg ? '' : `
+    <div class="cal-nav">
+      <span class="today-wrap"><button class="btn sm cal-today" data-today>Hoy</button><button class="btn sm cal-caret" data-jump title="Ir a una fecha">▾</button>
+        <input type="date" class="jump-input" tabindex="-1" aria-hidden="true"></span>
+      <button class="icon-btn sm" data-nav="-1" aria-label="Mes anterior">${icon('left', 18)}</button>
+      <button class="icon-btn sm" data-nav="1" aria-label="Mes siguiente">${icon('right', 18)}</button>
+      <h2 class="cal-month" id="cal-month"></h2>
+      <span class="spacer"></span>
+      <button class="icon-btn sm" data-size title="Tamaño del texto">${icon('font', 18)}</button>
+      <button class="icon-btn sm" data-keys title="Atajos de teclado">${icon('keyboard', 18)}</button>
+      <span class="menu-wrap"><button class="icon-btn sm" data-settings title="Ajustes del calendario">${icon('sliders', 18)}</button>
+        <div class="pop-menu settings-pop" hidden>
+          <div class="pop-title">Ajustes del calendario</div>
+          <label><input type="checkbox" data-pref="truncate" ${pf.truncate ? 'checked' : ''}> Resumir texto</label>
+          <label><input type="checkbox" data-pref="results" ${pf.results ? 'checked' : ''}> Mostrar resultados</label>
+          <label><input type="checkbox" data-pref="comments" ${pf.comments ? 'checked' : ''}> Mostrar comentarios</label>
+        </div></span>
+    </div>`}
+    <div class="calx ${isProg ? 'prog' : ''} size-${pf.size || 'n'} ${pf.truncate && !isProg ? 'truncate' : ''}">
+      <div class="calx-inner"></div>
+    </div>
+    <div class="sel-bar" hidden></div>`;
+  const scroller = root.querySelector('.calx');
+  const inner = root.querySelector('.calx-inner');
+  const selBar = root.querySelector('.sel-bar');
+
+  // ---------- Tarjeta en modo lectura ----------
+  function groups(items) {
+    const out = []; let cur = null;
+    items.forEach((it, i) => {
+      if (!cur || !items[i - 1] || !items[i - 1].linked) { cur = []; out.push(cur); }
+      cur.push({ it, i });
+    });
+    return out;
+  }
+  function viewCard(w) {
+    const st = statusOf(w);
+    const ncom = commentsFor(w.id).length;
+    const isSel = sel.has(w.id);
+    const head = (title) => `<div class="tc-head">
+        <input type="checkbox" class="tc-check" data-sel="${esc(w.id)}" ${isSel ? 'checked' : ''} aria-label="Seleccionar">
+        <span class="tc-title">${esc(title)}</span>
+        <button class="tc-ico copy" data-copy="${esc(w.id)}" title="Copiar">${icon('copy', 14)}</button>
+        <span class="tc-ico drag" title="Arrastrar para mover (Ctrl = copiar)">${icon('move', 15)}</span></div>`;
+    if (w.kind === 'rest') {
+      return `<div class="tc-card rest ${isSel ? 'selected' : ''}" data-id="${esc(w.id)}" draggable="true" tabindex="0">
+        ${head(w.title || 'Descanso')}<div class="tc-intro pre">${esc(w.notes || 'Rest day')}</div></div>`;
+    }
+    const items = w.items || [];
+    const labels = computeLabels(items);
+    const past = w.date < t;
+    const mark = w.completed_at ? 'ok' : (w.missed_at || past) ? 'no' : '';
+    const blocks = groups(items).map((g) => `<div class="tc-group ${g.length > 1 ? 'linked' : ''}">${g.map(({ it: raw, i }) => {
+      const it = normItem(raw);
+      const res = (w.results || {})[it.id];
+      const m = res && res.text ? 'ok' : mark;
+      return `<div class="tc-ex">
+        <span class="tc-mark">${m === 'ok' ? `<i class="ok">${icon('check', 11)}</i>` : m === 'no' ? `<i class="no">${icon('x', 11)}</i>` : ''}</span>
+        <div class="tc-ex-body"><div class="tc-ex-name">${labels[i]}) ${esc(it.name || (it.kind === 'circuit' ? 'Circuito' : 'Ejercicio'))}</div>
+          ${it.rx ? `<div class="tc-rx pre">${esc(it.rx)}</div>` : ''}
+          ${pf.results && res && res.text ? `<div class="tc-result pre">${esc(res.text)}</div>` : ''}</div></div>`;
+    }).join('')}</div>`).join('');
+    return `<div class="tc-card st-${st.key} ${isSel ? 'selected' : ''}" data-id="${esc(w.id)}" draggable="true" tabindex="0">
+      ${head(w.title || 'Entrenamiento')}
+      ${w.notes ? `<div class="tc-intro pre">${esc(w.notes)}</div>` : ''}
+      ${w.warmup ? `<div class="tc-warm pre">${esc(w.warmup)}</div>` : ''}
+      ${blocks}
+      ${w.cooldown ? `<div class="tc-cool pre">${esc(w.cooldown)}</div>` : ''}
+      ${pf.comments && w.client_comment ? `<div class="tc-ccomment"><b>${esc(firstName(client))}</b><div class="pre">${esc(w.client_comment)}</div></div>` : ''}
+      ${(st.key === 'missed' || ncom) ? `<div class="tc-foot">
+        ${st.key === 'missed' ? `<span class="chip missed">Faltó${w.missed_reason ? ' · ' + esc(w.missed_reason) : ''}</span>` : ''}
+        ${ncom ? `<span class="tc-ncom">${icon('msg', 13)} ${ncom}</span>` : ''}</div>` : ''}
+    </div>`;
+  }
+
+  // ---------- Tarjeta en modo edición (dentro de la celda) ----------
+  function editCard() {
+    const d = editing.draft;
+    const isRest = d.kind === 'rest';
+    const labels = computeLabels(d.items);
+    const saved = !editing.isNew;
+    const canStatus = saved && !isRest && d.date <= t;
+    const st = statusOf(d);
+    const statusBar = canStatus ? `<div class="ed-status">
+        <span class="muted small">Estado:</span>
+        <button class="seg ${st.key === 'done' ? 'on ok' : ''}" data-st="done">✓ Hecho</button>
+        <button class="seg ${st.key === 'missed' ? 'on no' : ''}" data-st="missed">✕ Faltó</button>
+        <button class="seg ${st.key === 'unlogged' || st.key === 'today' ? 'on' : ''}" data-st="clear">Sin registrar</button>
+        ${st.key === 'missed' ? `<select class="ed-reason" aria-label="Motivo"><option value="">Motivo…</option>${MISS_REASONS.map((r) => `<option ${d.missed_reason === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>` : ''}
+      </div>` : '';
+    const items = d.items.map((it, i) => {
+      const last = i === d.items.length - 1;
+      const res = (d.results || {})[it.id];
+      const sets = it.kind === 'exercise' ? parseSets(it.rx) : null;
+      const hasVid = !!it.video_url;
+      return `<div class="ed-item ${it.kind}" data-i="${i}">
+          <div class="ed-item-top">
+            <span class="ed-lbl">${labels[i]})</span>
+            <input class="ed-name" ${it.kind === 'exercise' ? 'list="lib-names"' : ''} value="${esc(it.name)}" placeholder="${it.kind === 'circuit' ? 'Nombre del circuito (ej. Circuito A)' : 'Ejercicio (obligatorio)'}" autocomplete="off">
+            <button class="tc-ico ${hasVid ? 'has' : ''}" data-vid title="${hasVid ? 'Ver video' : 'Agregar video'}">${icon('play', 14)}</button>
+            <button class="tc-ico" data-up title="Subir" ${i === 0 ? 'disabled' : ''}>↑</button>
+            <button class="tc-ico" data-down title="Bajar" ${last ? 'disabled' : ''}>↓</button>
+            <button class="tc-ico" data-rm title="Quitar">✕</button>
+          </div>
+          <div class="ed-vid" hidden><input class="ed-vurl" value="${esc(it.video_url)}" placeholder="Enlace de YouTube">
+            ${it.name ? `<a class="small" target="_blank" rel="noopener" href="${esc(youtubeSearchUrl(it.name))}">Buscar</a>` : ''}
+            ${hasVid ? '<button class="linkish small" data-watch>Ver</button>' : ''}</div>
+          <textarea class="ed-rx" rows="2" placeholder="${it.kind === 'circuit' ? 'Ejercicios del circuito, rondas, tiempo…' : 'Series, reps, tempo, descanso, indicaciones…'}">${esc(it.rx)}</textarea>
+          ${it.kind === 'exercise' && it.rx.trim() ? `<div class="ed-sets ${sets ? '' : 'warn'}">${sets ? `${sets} series` : 'No detecto el número de series (ej. "4 sets")'}</div>` : ''}
+          ${res && res.text ? `<div class="client-result"><b>${esc(firstName(client))} hizo:</b> ${esc(res.text)}</div>` : ''}
+          ${isProg ? '' : saved && (commentsFor(d.id, it.id).length || editing.openThreads.has(it.id)) ? threadHTML(commentsFor(d.id, it.id), client, d.id, it.id, { compact: true })
+            : saved ? `<button class="linkish small cmt-add" data-cmt="${esc(it.id)}">${icon('msg', 12)} Comentar</button>` : ''}
+        </div>
+        ${!last ? `<button class="ss-toggle ${it.linked ? 'on' : ''}" data-link="${i}">${it.linked ? '− Superset' : '+ Superset'}</button>` : ''}`;
+    }).join('');
+    return `<div class="tc-card editing ${isRest ? 'rest' : ''} ${editing.dirty ? 'dirty' : ''}" data-edit>
+      ${statusBar}
+      ${d.client_comment ? `<div class="client-result">💬 ${esc(d.client_comment)}</div>` : ''}
+      <input class="ed-title" value="${esc(d.title || '')}" placeholder="${isRest ? 'Descanso' : 'Nombre (opcional)'}">
+      <textarea class="ed-intro" rows="1" placeholder="${isRest ? 'Instrucciones (opcional)' : 'Introducción o indicaciones generales (opcional)'}">${esc(d.notes || '')}</textarea>
+      ${isRest ? '' : `
+        <textarea class="ed-warm" rows="1" placeholder="Agregar calentamiento">${esc(d.warmup || '')}</textarea>
+        <div class="ed-items">${items || '<p class="muted small center">Agrega el primer ejercicio 👇</p>'}</div>
+        <div class="ed-add"><button class="btn sm" data-add="exercise">+ Ejercicio</button><button class="btn sm ghost" data-add="circuit">+ Circuito</button></div>
+        <textarea class="ed-cool" rows="1" placeholder="Agregar vuelta a la calma">${esc(d.cooldown || '')}</textarea>
+        ${saved && !isProg ? `<div class="ed-sec">Comentarios del entrenamiento</div>${threadHTML(commentsFor(d.id, null), client, d.id, null)}` : ''}`}
+      <div class="ed-foot">
+        <button class="btn sm primary" data-save>Guardar</button>
+        <button class="btn sm ghost" data-cancel>Cancelar</button>
+        <span class="spacer"></span>
+        ${saved ? `<button class="tc-ico" data-del title="Eliminar">${icon('trash', 16)}</button>` : ''}
+      </div>
+    </div>`;
+  }
+
+  // ---------- Burbuja de acciones de un día ----------
+  function bubbleHTML(date) {
+    const c = clip.get();
+    return `<div class="day-bubble" data-bubble-for="${date}">
+      <button data-new="workout" title="Nuevo entrenamiento">${icon('plus', 18)}<span>Entreno</span></button>
+      <button data-new="rest" title="Día de descanso">${icon('battery', 18)}<span>Descanso</span></button>
+      <button data-new="paste" title="${c ? 'Pegar: ' + esc(c.label) : 'Nada copiado'}" ${c ? '' : 'disabled'}>${icon('paste', 18)}<span>Pegar</span></button>
+      ${isProg ? '' : `<button data-new="program" title="Asignar un programa desde este día">${icon('calplus', 18)}<span>Programa</span></button>`}
+    </div>`;
+  }
+
+  // ---------- Dibujo de la parrilla ----------
+  function draw() {
+    const keepTop = scroller.scrollTop; const keepLeft = scroller.scrollLeft;
+    const map = byDate();
+    const ei = editing ? daysBetween(startOfWeek(editing.draft.date), editing.draft.date) : -1;
+    const cols = Array.from({ length: 7 }, (_, i) => (i === ei ? 'minmax(320px, 2.4fr)' : 'minmax(0, 1fr)')).join(' ');
+    const weeks = [];
+    for (let wk = 0; wk < nWeeks; wk++) {
+      const ws = addDays(start, wk * 7);
+      const cells = Array.from({ length: 7 }, (_, i) => {
+        const date = addDays(ws, i);
+        const list = map[date] || [];
+        const isNewHere = editing && editing.isNew && editing.draft.date === date;
+        const empty = !list.length && !isNewHere;
+        const cards = list.map((w) => (editing && !editing.isNew && editing.draft.id === w.id ? editCard() : viewCard(w))).join('') + (isNewHere ? editCard() : '');
+        const n = noteOn(date);
+        const num = isProg ? `Día ${toDay(date)}` : `${dayNum(date) === 1 ? monthName(date).slice(0, 3).replace(/^./, (x) => x.toUpperCase()) + ' ' : ''}<span class="dn">${dayNum(date)}</span>`;
+        return `<div class="cal-day ${date === t ? 'is-today' : ''} ${date < t ? 'is-past' : ''} ${empty ? 'is-empty' : ''} ${date === activeDate ? 'is-active' : ''}" data-date="${date}">
+          <div class="day-top">
+            ${isProg ? '' : `<span class="dname">${DAYS[i]}</span>`}
+            ${empty ? '' : `<button class="day-ico" data-bubble="${date}" title="Agregar">${icon('plus', 15)}</button>`}
+            ${isProg ? '' : `<button class="day-ico note ${n ? 'has c-' + esc(n.color || 'green') : ''}" data-note="${date}" title="${n ? esc(n.body) : 'Agregar nota'}">${icon('bookmark', 14)}</button>`}
+            <button class="day-num" data-activeday="${date}" title="Elegir este día">${num}</button>
+          </div>
+          ${empty || bubbleDate === date ? bubbleHTML(date) : ''}
+          <div class="cal-cards">${cards}</div>
+        </div>`;
+      }).join('');
+      weeks.push(`<section class="cal-week" data-ws="${ws}">${isProg ? `<div class="prog-week-lbl">Semana ${wk + 1}</div>` : ''}
+        <div class="cal-row" style="grid-template-columns:${cols}">${cells}</div></section>`);
+    }
+    inner.innerHTML = `${isProg ? '' : `<button class="load-more" data-more="-1">Cargar semanas anteriores</button>`}
+      <div class="cal-dayheads" style="grid-template-columns:${cols}">${DAYS.map((d) => `<span>${isProg ? '' : d.toUpperCase()}</span>`).join('')}</div>
+      ${weeks.join('')}
+      ${isProg ? '<button class="btn add-week" data-addweek>+ Añadir semana</button>' : '<button class="load-more" data-more="1">Cargar semanas siguientes</button>'}
+      <datalist id="lib-names">${[...lib.values()].map((e) => `<option value="${esc(e.name)}">`).join('')}</datalist>`;
+    scroller.scrollTop = keepTop; scroller.scrollLeft = keepLeft;
+    drawSelBar();
+    wire();
+    updateTitle();
+  }
+
+  function drawSelBar() {
+    if (!sel.size) { selBar.hidden = true; selBar.innerHTML = ''; return; }
+    selBar.hidden = false;
+    selBar.innerHTML = `<button class="sel-x" data-sclear title="Quitar selección">${icon('minus', 16)}</button>
+      <span class="sel-n">${sel.size}</span><span class="sel-lbl">${sel.size === 1 ? 'ENTRENAMIENTO SELECCIONADO' : 'ENTRENAMIENTOS SELECCIONADOS'}<button class="linkish small" data-sclear>Quitar selección</button></span>
+      <span class="spacer"></span>
+      ${isProg ? '' : `<button class="sel-act" data-sact="assign" title="Asignar a otros clientes">${icon('users', 18)}</button>`}
+      <button class="sel-act" data-sact="copy" title="Copiar (Ctrl + C)">${icon('copy', 18)}</button>
+      <button class="sel-act" data-sact="cut" title="Cortar (Ctrl + X)">${icon('scissors', 18)}</button>
+      ${isProg ? '' : `<button class="sel-act" data-sact="program" title="Guardar como programa">${icon('folder', 18)}</button>`}
+      <button class="sel-act" data-sact="print" title="Imprimir">${icon('print', 18)}</button>
+      <button class="sel-act danger" data-sact="delete" title="Eliminar">${icon('trash', 18)}</button>`;
+    selBar.querySelectorAll('[data-sclear]').forEach((b) => b.addEventListener('click', () => { sel.clear(); draw(); }));
+    selBar.querySelectorAll('[data-sact]').forEach((b) => b.addEventListener('click', () => selAction(b.dataset.sact)));
+  }
+
+  function updateTitle() {
+    const h = root.querySelector('#cal-month'); if (!h) return;
+    const top = scroller.getBoundingClientRect().top + 40;
+    let ws = start;
+    for (const s of inner.querySelectorAll('.cal-week')) { if (s.getBoundingClientRect().bottom > top) { ws = s.dataset.ws; break; } }
+    const mid = addDays(ws, 3);
+    h.textContent = `${monthName(mid).replace(/^./, (x) => x.toUpperCase())} ${mid.slice(0, 4)}`;
+  }
+
+  function scrollToDate(date, smooth = false) {
+    const ws = startOfWeek(date);
+    const sec = inner.querySelector(`.cal-week[data-ws="${ws}"]`);
+    if (!sec) return false;
+    const head = inner.querySelector('.cal-dayheads');
+    const y = sec.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - (head ? head.offsetHeight : 0);
+    scroller.scrollTo({ top: Math.max(0, y), behavior: smooth ? 'smooth' : 'auto' });
+    const cell = inner.querySelector(`.cal-day[data-date="${date}"]`);
+    if (cell) { const r = cell.getBoundingClientRect(); const sr = scroller.getBoundingClientRect(); if (r.left < sr.left || r.right > sr.right) scroller.scrollLeft += r.left - sr.left - 20; }
+    return true;
+  }
+
+  async function reloadAround(date) {
+    start = addDays(startOfWeek(date), -21); nWeeks = 9;
+    const list = await ctx.store.listWorkouts(clientId, start, end());
+    workouts.splice(0, workouts.length, ...list);
+    comments = await ctx.store.listComments(workouts.map((w) => w.id));
+    draw(); scrollToDate(date);
+  }
+  async function loadMore(dir) {
+    if (isProg || loadingMore) return;
+    loadingMore = true;
+    try {
+      if (dir < 0) {
+        const from = addDays(start, -28);
+        const list = await ctx.store.listWorkouts(clientId, from, addDays(start, -1));
+        const before = scroller.scrollHeight;
+        start = from; nWeeks += 4; workouts.push(...list);
+        comments.push(...await ctx.store.listComments(list.map((w) => w.id)));
+        draw();
+        scroller.scrollTop += scroller.scrollHeight - before;
+      } else {
+        const from = addDays(end(), 1);
+        const list = await ctx.store.listWorkouts(clientId, from, addDays(from, 27));
+        nWeeks += 4; workouts.push(...list);
+        comments.push(...await ctx.store.listComments(list.map((w) => w.id)));
+        draw();
+      }
+    } catch (err) { toast(err.message, 'err'); }
+    loadingMore = false;
+  }
+
+  // ---------- Edición ----------
+  const startEdit = (w) => {
+    const draft = JSON.parse(JSON.stringify(w));
+    draft.items = (draft.items || []).map(normItem);
+    editing = { draft, dirty: false, isNew: !w.id, openThreads: new Set() };
+    bubbleDate = null; activeDate = draft.date; draw();
+    const card = root.querySelector('.tc-card.editing');
+    if (card) {
+      const first = card.querySelector('.ed-title');
+      if (first && editing.isNew) first.focus();
+      const r = card.getBoundingClientRect(); const sr = scroller.getBoundingClientRect();
+      if (r.top < sr.top + 40 || r.top > sr.bottom - 80) scroller.scrollTop += r.top - sr.top - 60;
+      if (r.left < sr.left || r.right > sr.right) scroller.scrollLeft += r.left - sr.left - 20;
+    }
+  };
+  const cancelEdit = async () => {
+    if (editing && editing.dirty && !await confirmDialog('¿Salir sin guardar los cambios?', 'Salir sin guardar')) return;
+    editing = null; draw();
+  };
+  const newOn = async (date, kind) => {
+    if (editing && editing.dirty && !await confirmDialog('Tienes cambios sin guardar en otro entrenamiento. ¿Descartarlos?', 'Descartar')) return;
+    const rest = kind === 'rest';
+    startEdit({ client_id: clientId, date, position: (byDate()[date] || []).length, kind: rest ? 'rest' : 'workout', title: rest ? 'Rest day' : '', notes: '', warmup: '', cooldown: '', items: [] });
+  };
+
+  // ---------- Copiar / cortar / pegar / acciones de selección ----------
+  const selected = () => workouts.filter((w) => sel.has(w.id)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.position || 0) - (b.position || 0)));
+  function copySel(cut = false) {
+    const list = selected(); if (!list.length) return;
+    const base = list[0].date;
+    clip.set({ type: 'multi', label: list.length === 1 ? (list[0].title || 'Entrenamiento') : `${list.length} entrenamientos`,
+      data: list.map((w) => ({ offset: daysBetween(base, w.date), position: w.position || 0, ...cleanCopy(w) })),
+      cut: cut ? { ids: list.map((w) => w.id), owner: isProg ? 'p:' + P.program.id : 'c:' + clientId } : null });
+    toast(cut ? 'Cortado: elige un día y pega (Ctrl + V o la burbuja)' : 'Copiado: elige un día y pega (Ctrl + V o la burbuja)');
+    sel.clear(); draw();
+  }
+  async function pasteOn(date) {
+    const cp = clip.get(); if (!cp || !cp.data || !cp.data.length) { toast('No hay nada copiado', 'err'); return; }
+    try {
+      const m = byDate();
+      const rows = cp.data.map(({ offset, ...w }) => { const d = addDays(date, offset || 0); return { ...w, client_id: clientId, date: d, position: (m[d] || []).length + (w.position || 0) }; });
+      const saved = await S.saveMany(rows);
+      workouts.push(...saved.filter((w) => w.date >= start && w.date <= end()));
+      if (cp.cut && cp.cut.owner === (isProg ? 'p:' + P.program.id : 'c:' + clientId)) {
+        for (const id of cp.cut.ids) { await S.del(id); const i = workouts.findIndex((x) => x.id === id); if (i >= 0) workouts.splice(i, 1); }
+        clip.clear();
+      } else if (cp.cut) {
+        // Cortado en otro cliente o programa: se borra allá también.
+        const [kind, owner] = cp.cut.owner.split(':');
+        for (const id of cp.cut.ids) { try { if (kind === 'p') await ctx.store.deleteProgramWorkout(id); else await ctx.store.deleteWorkout(id); } catch { /* ya no existe */ } }
+        clip.clear();
+        void owner;
+      }
+      bubbleDate = null; toast(`Pegado (${saved.length})`); draw();
+    } catch (err) { toast(err.message, 'err'); }
+  }
+  async function selAction(a) {
+    const list = selected(); if (!list.length) return;
+    if (a === 'copy') return copySel(false);
+    if (a === 'cut') return copySel(true);
+    if (a === 'delete') {
+      if (!await confirmDialog(`¿Eliminar ${list.length === 1 ? 'este entrenamiento' : `estos ${list.length} entrenamientos`}? No se puede deshacer.`, 'Eliminar')) return;
+      try { for (const w of list) { await S.del(w.id); workouts.splice(workouts.findIndex((x) => x.id === w.id), 1); } sel.clear(); toast('Eliminado'); draw(); }
+      catch (err) { toast(err.message, 'err'); }
+      return;
+    }
+    if (a === 'print') {
+      document.body.classList.add('print-sel');
+      root.querySelectorAll('.tc-card.selected').forEach((c) => c.classList.add('print-me'));
+      setTimeout(() => { window.print(); document.body.classList.remove('print-sel'); root.querySelectorAll('.print-me').forEach((c) => c.classList.remove('print-me')); }, 50);
+      return;
+    }
+    if (a === 'assign') return assignToClients(list);
+    if (a === 'program') return saveAsProgram(list);
+  }
+  async function assignToClients(list) {
+    const clients = (ctx.cache.clients || await ctx.store.listClients()).filter((c) => c.id !== clientId && c.active !== false);
+    const m = openModal(`<div class="modal-head"><h2>Asignar a otros clientes</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+      <div class="modal-body"><p class="muted small">Se copian ${list.length} entrenamiento(s) en las mismas fechas.</p>
+        <div class="as-list">${clients.map((c) => `<label class="as-client"><input type="checkbox" value="${esc(c.id)}"> ${esc(c.full_name || c.email)}</label>`).join('') || '<p class="muted small">No hay otros clientes activos.</p>'}</div></div>
+      <div class="modal-foot"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" data-go>Asignar</button></div>`);
+    m.el.querySelector('[data-go]').addEventListener('click', async () => {
+      const ids = [...m.el.querySelectorAll('input:checked')].map((i) => i.value);
+      if (!ids.length) { toast('Elige al menos un cliente', 'err'); return; }
+      try {
+        for (const cid of ids) await ctx.store.saveWorkouts(list.map((w) => ({ ...cleanCopy(w), client_id: cid, date: w.date, position: 50 + (w.position || 0) })));
+        toast(`Asignado a ${ids.length} cliente(s)`); m.close(); sel.clear(); draw();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+  }
+  async function saveAsProgram(list) {
+    const base = startOfWeek(list[0].date);
+    const m = openModal(`<div class="modal-head"><h2>Guardar como programa</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+      <form class="modal-body form" id="f"><label>Nombre del programa<input name="name" required maxlength="200" placeholder="Ej: Fase 25"></label>
+        <p class="muted small">${list.length} entrenamiento(s). El lunes de la primera semana será el Día 1.</p>
+        <div class="modal-foot"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar programa</button></div></form>`);
+    m.el.querySelector('#f').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const days = list.map((w) => daysBetween(base, w.date) + 1);
+        const p = await ctx.store.saveProgram({ name: e.target.name.value.trim(), tags: [], weeks: Math.max(1, Math.ceil(Math.max(...days) / 7)) });
+        await ctx.store.saveProgramWorkouts(list.map((w, i) => ({ ...cleanCopy(w), program_id: p.id, day: days[i], position: w.position || 0 })));
+        m.close(); sel.clear(); draw();
+        if (await confirmDialog('Programa guardado. ¿Quieres abrirlo ahora?', 'Abrir programa', false)) location.hash = `#/programa/${p.id}`;
+      } catch (err) { toast(err.message, 'err'); }
+    });
+  }
+  async function programDialog(date) {
+    const progs = await ctx.store.listPrograms();
+    const m = openModal(`<div class="modal-head"><div><h2>Asignar programa</h2><div class="muted small">Desde el ${fmtShort(date)}</div></div><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+      <div class="modal-body form"><input id="pq" type="search" placeholder="Buscar programa…">
+        <div class="as-list" id="pl"></div>
+        <label>Empezar en<select id="pday"><option value="1">Día 1</option></select></label></div>
+      <div class="modal-foot"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="pgo" disabled>Asignar programa</button></div>`, { wide: true });
+    let chosen = null;
+    const days = (p) => Math.max(1, ...(p.program_workouts || []).map((w) => w.day));
+    const drawList = () => {
+      const q = norm(m.el.querySelector('#pq').value);
+      m.el.querySelector('#pl').innerHTML = progs.filter((p) => !q || norm(p.name).includes(q)).map((p) => `<button class="as-client ${chosen && chosen.id === p.id ? 'on' : ''}" data-p="${esc(p.id)}">
+        <span class="grow">${esc(p.name)}</span><span class="muted small">${days(p)} días</span></button>`).join('') || '<p class="muted small">Sin programas</p>';
+      m.el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => {
+        chosen = progs.find((p) => p.id === b.dataset.p);
+        m.el.querySelector('#pday').innerHTML = Array.from({ length: days(chosen) }, (_, i) => `<option value="${i + 1}">Día ${i + 1}</option>`).join('');
+        m.el.querySelector('#pgo').disabled = false; drawList();
+      }));
+    };
+    m.el.querySelector('#pq').addEventListener('input', drawList);
+    m.el.querySelector('#pgo').addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      try { await ctx.store.assignProgram(chosen.id, clientId, date, Number(m.el.querySelector('#pday').value)); toast('Programa asignado'); m.close(); await reloadAround(date); }
+      catch (err) { e.target.disabled = false; toast(err.message, 'err'); }
+    });
+    drawList();
+  }
+
+  // ---------- Notas del día (marcador) ----------
+  const notesChanged = () => window.dispatchEvent(new CustomEvent('rc-notes', { detail: { clientId, notes, from: 'cal' } }));
+  const onNotes = (e) => {
+    if (!document.body.contains(root)) { window.removeEventListener('rc-notes', onNotes); return; }
+    if (e.detail.clientId === clientId && e.detail.from !== 'cal') { notes = e.detail.notes; draw(); }
+  };
+  if (!isProg) window.addEventListener('rc-notes', onNotes);
+  function noteDialog(date) {
+    const n = noteOn(date);
+    const m = openModal(`<div class="modal-head"><div><h2>Nota del ${fmtShort(date)}</h2><div class="muted small">Solo la ves tú</div></div><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+      <form class="modal-body form" id="f">
+        <textarea name="body" rows="4" required placeholder="Ej: Ph20 · inicio de fase">${esc(n ? n.body : '')}</textarea>
+        <div class="note-colors">${Object.entries(NOTE_COLORS).map(([k, v]) => `<label class="nc c-${k}" title="${v}"><input type="radio" name="color" value="${k}" ${(n ? n.color : 'green') === k ? 'checked' : ''}><span></span></label>`).join('')}</div>
+        <div class="modal-foot">${n ? '<button type="button" class="btn ghost danger" data-del>Eliminar</button><span class="spacer"></span>' : ''}
+          <button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar</button></div></form>`);
+    const f = m.el.querySelector('#f');
+    f.body.focus();
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const saved = await ctx.store.saveNote({ ...(n ? { id: n.id } : {}), client_id: clientId, due: date, body: f.body.value.trim(), color: f.color.value });
+        notes = notes.filter((x) => x.id !== saved.id).concat(saved); m.close(); draw(); notesChanged();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    const del = m.el.querySelector('[data-del]');
+    if (del) del.addEventListener('click', async () => {
+      try { await ctx.store.deleteNote(n.id); notes = notes.filter((x) => x.id !== n.id); m.close(); draw(); notesChanged(); } catch (err) { toast(err.message, 'err'); }
+    });
+  }
+
+  // ---------- Eventos ----------
+  function wire() {
+    inner.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => loadMore(Number(b.dataset.more))));
+    const aw = inner.querySelector('[data-addweek]');
+    if (aw) aw.addEventListener('click', async () => {
+      try { await ctx.store.saveProgram({ id: P.program.id, weeks: nWeeks + 1 }); nWeeks++; P.program.weeks = nWeeks; draw(); if (P.onChange) P.onChange(); }
+      catch (err) { toast(err.message, 'err'); }
+    });
+    inner.querySelectorAll('[data-bubble]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation(); bubbleDate = bubbleDate === b.dataset.bubble ? null : b.dataset.bubble; draw();
+    }));
+    inner.querySelectorAll('[data-note]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); noteDialog(b.dataset.note); }));
+    inner.querySelectorAll('[data-activeday]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation(); activeDate = b.dataset.activeday;
+      inner.querySelectorAll('.cal-day.is-active').forEach((d) => d.classList.remove('is-active'));
+      b.closest('.cal-day').classList.add('is-active');
+    }));
+    inner.querySelectorAll('.day-bubble [data-new]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const date = b.closest('.cal-day').dataset.date; activeDate = date;
+      const k = b.dataset.new;
+      if (k === 'paste') pasteOn(date);
+      else if (k === 'program') programDialog(date);
+      else newOn(date, k);
+    }));
+
+    inner.querySelectorAll('.tc-card:not(.editing)').forEach((el) => el.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-copy], .tc-check, .drag')) return;
+      if (editing && editing.dirty && !await confirmDialog('Tienes cambios sin guardar. ¿Descartarlos?', 'Descartar')) return;
+      startEdit(workouts.find((x) => x.id === el.dataset.id));
+    }));
+    inner.querySelectorAll('.tc-check').forEach((c) => c.addEventListener('change', () => {
+      if (c.checked) sel.add(c.dataset.sel); else sel.delete(c.dataset.sel);
+      c.closest('.tc-card').classList.toggle('selected', c.checked); drawSelBar();
+    }));
+    inner.querySelectorAll('.tc-card [data-copy]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation(); sel.clear(); sel.add(b.dataset.copy); copySel(false);
+    }));
+
+    // Arrastrar y soltar (Ctrl/Alt = copiar)
+    inner.querySelectorAll('.tc-card[draggable]').forEach((el) => el.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('text/plain', el.dataset.id); e.dataTransfer.effectAllowed = 'copyMove';
+    }));
+    inner.querySelectorAll('.cal-day').forEach((day) => {
+      day.addEventListener('dragover', (e) => { e.preventDefault(); day.classList.add('drop'); });
+      day.addEventListener('dragleave', () => day.classList.remove('drop'));
+      day.addEventListener('drop', async (e) => {
+        e.preventDefault(); day.classList.remove('drop');
+        const w = workouts.find((x) => x.id === e.dataTransfer.getData('text/plain'));
+        if (!w) return;
+        const date = day.dataset.date;
+        const pos = (byDate()[date] || []).length;
+        try {
+          if (e.ctrlKey || e.altKey || e.metaKey) workouts.push(await S.save({ ...cleanCopy(w), client_id: clientId, date, position: pos }));
+          else if (w.date !== date) Object.assign(w, await S.save({ ...w, date, position: pos }));
+          draw();
+        } catch (err) { toast(err.message, 'err'); }
+      });
+    });
+
+    if (editing) wireEditor();
+  }
+
+  function wireEditor() {
+    const card = root.querySelector('.tc-card.editing');
+    if (!card) return;
+    const d = editing.draft;
+    const dirty = () => { if (!editing.dirty) { editing.dirty = true; card.classList.add('dirty'); } };
+    card.querySelectorAll('textarea').forEach(autoGrow);
+    const bind = (sel2, key) => { const el = card.querySelector(sel2); if (el) el.addEventListener('input', () => { d[key] = el.value; dirty(); if (el.tagName === 'TEXTAREA') autoGrow(el); }); };
+    bind('.ed-title', 'title'); bind('.ed-intro', 'notes'); bind('.ed-warm', 'warmup'); bind('.ed-cool', 'cooldown');
+
+    card.querySelectorAll('.ed-item').forEach((el) => {
+      const i = Number(el.dataset.i);
+      const it = d.items[i];
+      const name = el.querySelector('.ed-name');
+      const rx = el.querySelector('.ed-rx');
+      const vrow = el.querySelector('.ed-vid');
+      const vurl = el.querySelector('.ed-vurl');
+      name.addEventListener('input', () => { it.name = name.value; dirty(); });
+      name.addEventListener('change', () => {
+        const hit = lib.get(norm(name.value));
+        if (hit && it.kind === 'exercise') { it.name = hit.name; if (hit.video_url) it.video_url = hit.video_url; if (!it.rx && hit.notes) it.rx = hit.notes; draw(); focusRx(i); }
+      });
+      rx.addEventListener('input', () => {
+        it.rx = rx.value; dirty(); autoGrow(rx);
+        const s = el.querySelector('.ed-sets');
+        if (s && it.kind === 'exercise') { const n = parseSets(it.rx); s.className = 'ed-sets' + (n ? '' : ' warn'); s.textContent = n ? `${n} series` : 'No detecto el número de series (ej. "4 sets")'; }
+      });
+      el.querySelector('[data-vid]').addEventListener('click', () => {
+        if (it.video_url && vrow.hidden) { openVideoModal(it.video_url, it.name); return; }
+        vrow.hidden = !vrow.hidden; if (!vrow.hidden) vurl.focus();
+      });
+      el.querySelector('[data-vid]').addEventListener('contextmenu', (e) => { e.preventDefault(); vrow.hidden = !vrow.hidden; });
+      vurl.addEventListener('change', () => { it.video_url = vurl.value.trim(); dirty(); draw(); });
+      const watch = el.querySelector('[data-watch]');
+      if (watch) watch.addEventListener('click', () => openVideoModal(it.video_url, it.name));
+      el.querySelector('[data-up]').addEventListener('click', () => move(i, i - 1));
+      el.querySelector('[data-down]').addEventListener('click', () => move(i, i + 1));
+      el.querySelector('[data-rm]').addEventListener('click', () => {
+        if (i > 0 && !it.linked) d.items[i - 1].linked = false;
+        d.items.splice(i, 1); editing.dirty = true; draw();
+      });
+    });
+    card.querySelectorAll('[data-link]').forEach((b) => b.addEventListener('click', () => {
+      const it = d.items[Number(b.dataset.link)]; it.linked = !it.linked; editing.dirty = true; draw();
+    }));
+    card.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => addItem(b.dataset.add)));
+
+    card.querySelectorAll('[data-st]').forEach((b) => b.addEventListener('click', async () => {
+      const status = b.dataset.st;
+      try {
+        const w = await ctx.store.setStatus(d.id, status, status === 'missed' ? (d.missed_reason || null) : null);
+        Object.assign(workouts.find((x) => x.id === d.id), w);
+        d.completed_at = w.completed_at; d.missed_at = w.missed_at; d.missed_reason = w.missed_reason; draw();
+      } catch (err) { toast(err.message, 'err'); }
+    }));
+    const reason = card.querySelector('.ed-reason');
+    if (reason) reason.addEventListener('change', async () => {
+      try {
+        const w = await ctx.store.setStatus(d.id, 'missed', reason.value || null);
+        Object.assign(workouts.find((x) => x.id === d.id), w); d.missed_reason = w.missed_reason; draw();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+
+    card.querySelectorAll('[data-cmt]').forEach((b) => b.addEventListener('click', () => {
+      editing.openThreads.add(b.dataset.cmt); draw();
+      const ta = root.querySelector(`.tc-card.editing .thread[data-item="${b.dataset.cmt}"] textarea`); if (ta) ta.focus();
+    }));
+    wireThreads(card, ctx, (c) => { comments.push(c); draw(); });
+
+    card.querySelector('[data-cancel]').addEventListener('click', cancelEdit);
+    card.querySelector('[data-save]').addEventListener('click', save);
+    const del = card.querySelector('[data-del]');
+    if (del) del.addEventListener('click', async () => {
+      if (!await confirmDialog('¿Eliminar este entrenamiento? No se puede deshacer.', 'Eliminar')) return;
+      try {
+        await S.del(d.id);
+        workouts.splice(workouts.findIndex((x) => x.id === d.id), 1);
+        editing = null; toast('Eliminado'); draw();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelEdit(); return; }
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.shiftKey) { e.preventDefault(); save(); return; }
+      if (e.key === 's' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); return; }
+      if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); addItem('exercise'); return; }
+      if (e.key === 'Enter' && e.shiftKey && (e.ctrlKey || e.metaKey)) { e.preventDefault(); addItem('circuit'); return; }
+      if ((e.key === 'k' || e.key === 'K') && e.shiftKey && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        const it = e.target.closest('.ed-item'); if (!it) return;
+        const i = Number(it.dataset.i); if (i < d.items.length - 1) { d.items[i].linked = !d.items[i].linked; editing.dirty = true; draw(); }
+      }
+    });
+  }
+  function addItem(kind) {
+    editing.draft.items.push({ id: uid(), kind, name: '', video_url: '', rx: '', linked: false }); editing.dirty = true; draw();
+    const all = root.querySelectorAll('.tc-card.editing .ed-name'); if (all.length) all[all.length - 1].focus();
+  }
+  function focusRx(i) { const el = root.querySelector(`.tc-card.editing .ed-item[data-i="${i}"] .ed-rx`); if (el) el.focus(); }
+  function move(a, b) {
+    const items = editing.draft.items;
+    if (b < 0 || b >= items.length) return;
+    [items[a], items[b]] = [items[b], items[a]];
+    items[items.length - 1].linked = false;
+    editing.dirty = true; draw();
+  }
+  async function save() {
+    const d = editing.draft;
+    d.items = d.items.filter((it) => (it.name || '').trim() || (it.rx || '').trim());
+    if (d.items.length) d.items[d.items.length - 1].linked = false;
+    if (d.kind !== 'rest' && d.items.some((it) => it.kind === 'exercise' && !it.name.trim())) { toast('A un ejercicio le falta el nombre', 'err'); return; }
+    const btn = root.querySelector('.tc-card.editing [data-save]'); if (btn) { btn.disabled = true; btn.textContent = 'Guardando…'; }
+    try {
+      for (const it of d.items) {
+        if (it.kind === 'exercise' && it.name.trim() && it.video_url && !lib.get(norm(it.name))) {
+          try { const ex = await ctx.store.saveExercise({ name: it.name.trim(), video_url: it.video_url, notes: '' }); lib.set(norm(ex.name), ex); exercises.push(ex); } catch { /* ya existe */ }
+        }
+      }
+      const w = await S.save(d);
+      const i = workouts.findIndex((x) => x.id === w.id);
+      if (i >= 0) workouts[i] = w; else workouts.push(w);
+      editing = null; toast('Guardado'); draw();
+    } catch (err) { if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; } toast(err.message, 'err'); }
+  }
+
+  // ---------- Barra superior ----------
+  if (!isProg) {
+    root.querySelector('[data-today]').addEventListener('click', () => { if (!scrollToDate(t, true)) reloadAround(t); });
+    const ji = root.querySelector('.jump-input');
+    root.querySelector('[data-jump]').addEventListener('click', () => { ji.value = activeDate || t; try { ji.showPicker(); } catch { ji.focus(); } });
+    ji.addEventListener('change', () => { if (ji.value) { activeDate = ji.value; if (!scrollToDate(ji.value, true)) reloadAround(ji.value); } });
+    root.querySelectorAll('[data-nav]').forEach((b) => b.addEventListener('click', () => {
+      const h = root.querySelector('#cal-month').textContent; void h;
+      const top = scroller.getBoundingClientRect().top + 40;
+      let ws = start; for (const s of inner.querySelectorAll('.cal-week')) { if (s.getBoundingClientRect().bottom > top) { ws = s.dataset.ws; break; } }
+      const mid = addDays(ws, 3); const [y, mo] = mid.split('-').map(Number);
+      const d = new Date(y, mo - 1 + Number(b.dataset.nav), 1);
+      const target = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+      if (!scrollToDate(target, true)) reloadAround(target);
+    }));
+    root.querySelector('[data-size]').addEventListener('click', () => {
+      const order = ['', 'l', 's']; pf.size = order[(order.indexOf(pf.size || '') + 1) % 3]; prefs.set(pf);
+      scroller.classList.remove('size-n', 'size-l', 'size-s'); scroller.classList.add('size-' + (pf.size || 'n'));
+      toast(pf.size === 'l' ? 'Texto grande' : pf.size === 's' ? 'Texto pequeño' : 'Texto normal');
+    });
+    root.querySelector('[data-keys]').addEventListener('click', () => openModal(`<div class="modal-head"><h2>Atajos de teclado</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+      <div class="modal-body keys">${SHORTCUTS.map(([g, rows]) => `<h3>${g}</h3>${rows.map(([a, k]) => `<div class="key-row"><span>${a}</span><kbd>${k}</kbd></div>`).join('')}`).join('')}</div>`));
+    const sp = root.querySelector('.settings-pop');
+    root.querySelector('[data-settings]').addEventListener('click', (e) => { e.stopPropagation(); sp.hidden = !sp.hidden; });
+    sp.querySelectorAll('[data-pref]').forEach((c) => c.addEventListener('change', () => {
+      pf[c.dataset.pref] = c.checked; prefs.set(pf);
+      scroller.classList.toggle('truncate', !!pf.truncate); draw();
+    }));
+    let ticking = false; let lastTop = 0;
+    scroller.addEventListener('scroll', () => {
+      if (ticking) return; ticking = true;
+      requestAnimationFrame(() => {
+        ticking = false; updateTitle();
+        const up = scroller.scrollTop < lastTop; lastTop = scroller.scrollTop;
+        if (up && scroller.scrollTop < 60) loadMore(-1);
+        else if (!up && scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 80) loadMore(1);
+      });
+    });
+  }
+
+  // Cerrar burbuja / menú al tocar fuera
+  root.addEventListener('click', (e) => {
+    if (bubbleDate && !e.target.closest('.day-bubble') && !e.target.closest('[data-bubble]')) { bubbleDate = null; draw(); }
+    const sp = root.querySelector('.settings-pop'); if (sp && !sp.hidden && !e.target.closest('.menu-wrap')) sp.hidden = true;
+  });
+
+  // Atajos de teclado del calendario
+  const onKey = (e) => {
+    if (!document.body.contains(root)) { document.removeEventListener('keydown', onKey); return; }
+    if (document.querySelector('.modal-wrap')) return;
+    const inField = /INPUT|TEXTAREA|SELECT/.test((e.target.tagName || '')) && !e.target.classList.contains('tc-check');
+    if (inField) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const day = activeDate;
+    if (e.key === 'Escape') { if (bubbleDate) { bubbleDate = null; draw(); } else if (sel.size) { sel.clear(); draw(); } return; }
+    if (e.key === 'Enter' && !mod) {
+      const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('.tc-card:not(.editing)');
+      if (f) { e.preventDefault(); startEdit(workouts.find((x) => x.id === f.dataset.id)); }
+      else if (day) { e.preventDefault(); newOn(day, 'workout'); }
+      return;
+    }
+    if (e.key === ' ' && !mod) {
+      const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('.tc-card:not(.editing)');
+      if (f) { e.preventDefault(); const id = f.dataset.id; if (sel.has(id)) sel.delete(id); else sel.add(id); draw(); const again = inner.querySelector(`.tc-card[data-id="${id}"]`); if (again) again.focus(); }
+      return;
+    }
+    if (!mod) return;
+    const k = e.key.toLowerCase();
+    if (k === 'n' && day) { e.preventDefault(); newOn(day, 'workout'); }
+    else if (k === 'r' && day) { e.preventDefault(); newOn(day, 'rest'); }
+    else if (k === 'c' && sel.size) { e.preventDefault(); copySel(false); }
+    else if (k === 'x' && sel.size) { e.preventDefault(); copySel(true); }
+    else if (k === 'v' && day) { e.preventDefault(); pasteOn(day); }
+    else if (k === 'd') { e.preventDefault(); sel.clear(); draw(); }
+    else if (k === 'b' && day && !isProg) { e.preventDefault(); noteDialog(day); }
+    else if (k === 'a' && day) {
+      e.preventDefault(); const ws = startOfWeek(day);
+      workouts.filter((w) => w.date >= ws && w.date <= addDays(ws, 6)).forEach((w) => sel.add(w.id)); draw();
+    }
+  };
+  document.addEventListener('keydown', onKey);
+
+  draw();
+  if (!isProg) {
+    scrollToDate(anchor);
+    // Cuánto mide la zona visible: el resto de la ventana.
+    const fit = () => { const r = scroller.getBoundingClientRect(); scroller.style.height = Math.max(320, window.innerHeight - r.top - 8) + 'px'; };
+    fit(); window.addEventListener('resize', fit);
+    scrollToDate(anchor);
+  }
+  const openId = params.get('w');
+  if (openId) { const w = workouts.find((x) => x.id === openId); if (w) startEdit(w); }
+}

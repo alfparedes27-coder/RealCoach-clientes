@@ -94,7 +94,7 @@ function seed() {
     pworkouts.push(pw(wk + 1, 'Quads / Chest Day', quads()), pw(wk + 3, 'Back / Biceps', back()), pw(wk + 5, 'Functional', metcon()),
       pw(wk + 7, 'Rest day', [], { kind: 'rest' }));
   }
-  return { profiles: [coach, maria, jorge, rosa], exercises, workouts, comments, photos: [], programs: [prog], pworkouts, assignments: [] };
+  return { profiles: [coach, maria, jorge, rosa], exercises, workouts, comments, photos: [], programs: [prog], pworkouts, assignments: [], notes: [{ id: uid(), client_id: maria.id, due: addDays(t, -((new Date().getDay() + 6) % 7)), body: 'Fase 2 · semana 1', color: 'green' }] };
 }
 
 export function createDemoStore() {
@@ -102,7 +102,7 @@ export function createDemoStore() {
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { db = null; }
   if (!db || !db.profiles) { db = seed(); }
   db.comments = db.comments || []; db.photos = db.photos || [];
-  db.programs = db.programs || []; db.pworkouts = db.pworkouts || []; db.assignments = db.assignments || [];
+  db.notes = db.notes || []; db.programs = db.programs || []; db.pworkouts = db.pworkouts || []; db.assignments = db.assignments || [];
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* sin almacenamiento */ } };
   save();
   const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -224,6 +224,17 @@ export function createDemoStore() {
       return rows.length;
     },
     async deletePhoto(photo) { db.photos = db.photos.filter((x) => x.id !== photo.id); save(); },
+
+    // ---------- Notas privadas ----------
+    async listNotes(clientId) { return clone(db.notes.filter((n) => n.client_id === clientId)); },
+    async saveNote(n) {
+      const cur = n.id && db.notes.find((x) => x.id === n.id);
+      if (cur) { Object.assign(cur, n); save(); return clone(cur); }
+      const nn = { color: 'green', ...n, id: uid(), created_at: new Date().toISOString() }; db.notes.push(nn); save(); return clone(nn);
+    },
+    async deleteNote(id) { db.notes = db.notes.filter((x) => x.id !== id); save(); },
+    async importNotes(rows) { for (const r of rows) if (!db.notes.some((x) => x.source_ref === r.source_ref)) db.notes.push({ id: uid(), ...r }); save(); return rows.length; },
+    async countCompleted(clientId) { return db.workouts.filter((w) => w.client_id === clientId && w.completed_at).length; },
 
     // ---------- Programas ----------
     async listPrograms() {
