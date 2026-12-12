@@ -259,7 +259,7 @@ async function renderNotesPanel(ctx, root, client) {
     root.innerHTML = `<p class="muted small">ⓘ Solo las ves tú. La nota aparece como marcador en ese día del calendario.</p>
       <div class="row gap notes-top"><input type="search" id="nq" placeholder="Buscar notas" value="${esc(q)}"><button class="btn sm primary" id="nadd">Agregar nota</button></div>
       <div class="notes">${list.map((n) => `<div class="note-card" data-id="${esc(n.id)}">
-        <div class="note-head"><span>${esc(fmtShort(n.due))}</span><span class="flag c-${esc(n.color || 'green')}">${icon('bookmark', 14)}</span><span class="spacer"></span>
+        <div class="note-head"><span>${esc(fmtShort(n.due))}${n.due.slice(0, 4) !== today().slice(0, 4) ? ' ' + n.due.slice(0, 4) : ''}</span><span class="flag c-${esc(n.color || 'green')}">${icon('bookmark', 14)}</span><span class="spacer"></span>
           <button class="tc-ico" data-edit title="Editar">${icon('edit', 15)}</button><button class="tc-ico" data-del title="Eliminar">${icon('trash', 15)}</button></div>
         <div class="note-body pre">${esc(n.body)}</div></div>`).join('') || '<p class="muted">Sin notas.</p>'}</div>`;
     root.querySelector('#nq').addEventListener('input', (e) => { q = e.target.value; const pos = e.target.selectionStart; draw(); const i = root.querySelector('#nq'); i.focus(); i.setSelectionRange(pos, pos); });
