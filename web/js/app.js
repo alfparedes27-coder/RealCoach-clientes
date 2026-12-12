@@ -30,11 +30,17 @@ function shell() {
       <nav>${isCoach
         ? link('#/', 'Clientes', '') + link('#/biblioteca', 'Biblioteca', 'biblioteca') + link('#/programas', 'Programas', cur === 'programa' ? 'programa' : 'programas') + link('#/actividad', 'Actividad', 'actividad')
         : ''}</nav>
+      <button class="theme-btn" id="theme" title="Cambiar entre modo oscuro y claro">${document.body.classList.contains('dark') ? '☀' : '☾'}</button>
       <button class="linkish out" id="logout">Salir</button>
     </header>
     <main id="view"></main>`;
   app.querySelector('#logout').addEventListener('click', async () => {
     await ctx.store.signOut(); ctx.profile = null; ctx.cache = {}; goHome();
+  });
+  app.querySelector('#theme').addEventListener('click', (e) => {
+    const dark = document.body.classList.toggle('dark');
+    try { localStorage.setItem('rc-theme', dark ? 'dark' : 'light'); } catch { /* */ }
+    e.currentTarget.textContent = dark ? '☀' : '☾';
   });
   const dr = app.querySelector('#demo-reset');
   if (dr) dr.addEventListener('click', () => { ctx.store.resetDemo(); ctx.cache = {}; toast('Demo reiniciada'); route(); });

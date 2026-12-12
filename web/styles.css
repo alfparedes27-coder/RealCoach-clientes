@@ -729,3 +729,149 @@ kbd { background: #f1f2ee; border: 1px solid var(--line); border-bottom-width: 2
 .calx .cal-day.is-active { box-shadow: none; }
 .calx .cal-day.is-active .day-top { background: #d9e4ff; }
 .tc-mark svg { stroke-width: 3.2; }
+
+/* =====================================================================
+   MODO OSCURO (paleta de TrueCoach) — se activa con body.dark
+   ===================================================================== */
+:root { --accent-rgb: 200, 240, 49; }
+body.dark {
+  --bg: #18161f; --card: #2d2a36; --ink: #ffffff; --ink-2: #d1ceda; --muted: #a8a3b5; --line: #3d3848;
+  --dark: #201e29; --green: #37b88f; --green-bg: #173d2c; --red: #f24f3d; --red-bg: #4a1f22; --amber: #f2b33d; --amber-bg: #4a3a14;
+  --today-bg: #252a3d; --blue: #85bfeb; --shadow: 0 1px 2px rgba(0, 0, 0, .45), 0 6px 18px rgba(0, 0, 0, .25);
+  color-scheme: dark;
+}
+body.dark input, body.dark textarea, body.dark select { background: #2d2a36; }
+body.dark .btn { background: #2d2a36; }
+body.dark .chip { background: #433d50; }
+body.dark .share-msg { background: #2d2a36; }
+body.dark .rail-list a:hover { background: #3d3848; }
+body.dark .rail-list a.on { background: rgba(var(--accent-rgb), .14); }
+body.dark .clip-bar { border: 1.5px solid #3b5394; }
+body.dark .cal-row { background: #18161f; }
+body.dark .cal-day { background: #2b2833; }
+body.dark .cal-day.is-past { background: #26232e; }
+body.dark .cal-day.is-today { background: #252a3d; }
+body.dark .cal-day.drop { background: rgba(var(--accent-rgb), .12); }
+body.dark .day-menu button:hover { background: #3d3848; }
+body.dark .tc-card { border: 1px solid #4b4559; }
+body.dark .tc-card:hover { border-color: #6d6680; }
+body.dark .tc-card.rest { background: #2b2833; }
+body.dark .ed-intro, body.dark .ed-warm, body.dark .ed-cool { background: #26232e; }
+body.dark .ed-item { background: #26232e; }
+body.dark .ed-item.circuit { background: #302b25; }
+body.dark .ss-toggle { border: 1px dashed #5f5870; }
+body.dark .ss-toggle.on { background: rgba(var(--accent-rgb), .14); }
+body.dark .ed-status { background: #2b2833; }
+body.dark .seg { background: #2d2a36; }
+body.dark .result-banner { color: #7ee2b0; }
+body.dark .item { background: #26232e; }
+body.dark .item.circuit { background: #302b25; }
+body.dark .client-result { color: #7ee2b0; }
+body.dark .link-btn.on { background: rgba(var(--accent-rgb), .14); }
+body.dark .vid-dot.no { background: #433d50; }
+body.dark .superset-note { background: rgba(var(--accent-rgb), .14); }
+body.dark .chip.unlogged { background: #433d50; }
+body.dark .chip.rest { background: #433d50; }
+body.dark .big-card.st-unlogged { border-left-color: #5f5870; }
+body.dark .big-card.st-rest { background: #2b2833; }
+body.dark .act-card.unlogged { border-left-color: #5f5870; }
+body.dark .cmt { background: #3d3848; }
+body.dark .cmt.me { background: rgba(var(--accent-rgb), .14); }
+body.dark .hbar div { background: #3d3848; }
+body.dark .photo img, body.dark .photo-missing { background: #433d50; }
+body.dark .intro { background: rgba(var(--accent-rgb), .14); }
+body.dark .tag { background: #433d50; }
+body.dark .pop-menu button:hover { background: #433d50; }
+body.dark .prog-card { background: #211f29; }
+body.dark .as-group { background: #2d2a36; }
+body.dark .as-sel { background: #2d2a36; }
+body.dark kbd { background: #3d3848; }
+body.dark .calx .cal-day { background: #2b2833; }
+body.dark .calx .cal-day.is-past { background: #363240; }
+body.dark .calx .cal-day.is-today { background: #252a3d; }
+body.dark .calx .cal-day.drop { background: rgba(var(--accent-rgb), .12); }
+body.dark .day-top { background: #4b4559; }
+body.dark .day-ico { color: #a8a3b5; }
+body.dark .day-bubble button { background: #433d50; color: #a8a3b5; }
+body.dark .day-bubble button:hover:not(:disabled) { background: #5f5870; }
+body.dark .calx .tc-card { background: #2d2a36; }
+body.dark .calx .tc-card:hover { background: #3a3545; }
+body.dark .calx .tc-ico.drag { color: #8f899e; }
+body.dark .tc-group { background: #433d50; }
+body.dark .tc-result { background: #173d2c; color: #8fe8bb; }
+body.dark .tc-ccomment { background: #22304f; }
+body.dark .calx .tc-card.rest { background: #2d2a36; }
+body.dark .calx .tc-card.selected { background: #22304f; }
+body.dark .calx .tc-card.editing.dirty { background: #43291b; }
+body.dark .sel-x { background: #2d2a36; }
+body.dark .note-card { background: #2d2a36; }
+body.dark .nc span { box-shadow: 0 0 0 2px #2d2a36, 0 0 0 3px transparent; }
+body.dark .nc input:checked + span { box-shadow: 0 0 0 2px #2d2a36, 0 0 0 4px var(--ink); }
+body.dark .ctabs .cnt { background: #4b4559; }
+body.dark .due-chip.later { background: #4b4559; }
+body.dark .calx .cal-day.is-active .day-top { background: #2f3f66; }
+/* Ajustes finos para que el calendario quede como el de TrueCoach */
+body.dark input, body.dark textarea, body.dark select { background: #26232e; border-color: #5f5870; color: #fff; }
+body.dark ::placeholder { color: #8f899e; }
+body.dark .btn { border-color: #5f5870; color: #fff; }
+body.dark .btn.primary { color: var(--accent-ink); }
+body.dark .btn.ghost { background: transparent; }
+body.dark .icon-btn { color: #e4e2ea; }
+body.dark .icon-btn:hover { background: rgba(255, 255, 255, .08); }
+body.dark .tc-ico { color: #d1ceda; }
+body.dark .tc-ico:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+body.dark .modal-wrap { background: rgba(0, 0, 0, .6); }
+body.dark .calx, body.dark .cal-nav { background: #18161f; }
+body.dark .cal-nav { border-bottom-color: #2d2a36; }
+body.dark .calx .cal-dayheads { background: #18161f; border-bottom-color: #18161f; }
+body.dark .calx .cal-dayheads span { color: #e4e2ea; }
+body.dark .calx .cal-row { background: #18161f; border-left-color: #18161f; }
+body.dark .calx .cal-day { background: #363240; border-right-color: #18161f; border-bottom-color: #18161f; }
+body.dark .calx .cal-day.is-past, body.dark .calx .cal-day.is-today { background: #363240; }
+body.dark .day-top { background: #5f5870; border-bottom-color: #18161f; }
+body.dark .day-num { color: #d1ceda; }
+body.dark .is-today .day-num .dn { background: #85bfeb; color: #18161f; }
+body.dark .calx .cal-day.is-active .day-top { background: #6f6787; }
+body.dark .day-ico { color: #d1ceda; }
+body.dark .day-ico:hover { color: #fff; background: rgba(255, 255, 255, .1); }
+body.dark .calx .tc-card, body.dark .calx .tc-card.rest { background: #363240; }
+body.dark .calx .tc-card:hover { background: #3c3747; box-shadow: inset 0 0 0 1px #6d6680; }
+body.dark .tc-group { background: #5f5870; }
+body.dark .tc-group.linked { border-left-color: #9a93b0; }
+body.dark .calx .tc-rx, body.dark .tc-intro, body.dark .tc-warm, body.dark .tc-cool { color: #e4e2ea; }
+body.dark .tc-warm { border-bottom-color: #18161f; } body.dark .tc-cool { border-top-color: #18161f; }
+body.dark .calx .st-done .tc-title { color: #37b88f; }
+body.dark .calx .tc-card.selected { background: #0f3999; box-shadow: inset 0 0 0 1px #9fdaf5; }
+body.dark .calx .tc-card.editing { background: #2d2a36; }
+body.dark .calx .tc-card.editing.dirty { background: #3a2418; border-color: #f76d43; }
+body.dark .tc-check { accent-color: #85bfeb; }
+body.dark .day-bubble button { background: #18161f; color: #d1ceda; }
+body.dark .day-bubble button:hover:not(:disabled) { background: #5f5870; color: #fff; }
+body.dark .sel-bar { background: #2d2a36; }
+body.dark .crail { background: #201e29; }
+body.dark .cpanel { background: #24212c; border-right-color: #18161f; }
+body.dark .prog-th, body.dark .cth { background: #5f5870; }
+body.dark .prog-table, body.dark .ctable { border-color: #3d3848; }
+body.dark .prog-card { background: #211f29; }
+body.dark .load-more { color: #8f899e; }
+body.dark .rail-pop, body.dark .pop-menu { background: #2d2a36; border-color: #3d3848; }
+body.dark .rail-list a { color: #fff; }
+body.dark .empty, body.dark .panel, body.dark .client-card { background: #2d2a36; border-color: #3d3848; }
+body.dark .demo-banner { background: #4a3a14; color: #f2d48a; }
+body.dark .topbar nav a.on { background: rgba(255, 255, 255, .1); color: #fff; }
+
+/* Tonos de amarillo para el logo y los botones principales */
+body[data-accent="limon"] { --accent: #F5E642; --accent-rgb: 245, 230, 66; --accent-ink: #18161f; }
+body[data-accent="sol"] { --accent: #FFD60A; --accent-rgb: 255, 214, 10; --accent-ink: #18161f; }
+body[data-accent="ambar"] { --accent: #F2B705; --accent-rgb: 242, 183, 5; --accent-ink: #18161f; }
+body[data-accent="neon"] { --accent: #E8FF3A; --accent-rgb: 232, 255, 58; --accent-ink: #18161f; }
+body[data-accent="oro"] { --accent: #E0B84C; --accent-rgb: 224, 184, 76; --accent-ink: #18161f; }
+.theme-btn { background: none; border: 0; color: #c9ced8; font-size: 1.1rem; cursor: pointer; padding: .3rem .5rem; border-radius: 8px; }
+.theme-btn:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+body.dark .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+body.dark .btn.danger { background: var(--red); border-color: var(--red); color: #fff; }
+body.dark .btn.whatsapp { background: #1fa855; border-color: #1fa855; color: #fff; }
+body.dark .chip.done, body.dark .chip.ok { background: var(--green-bg); color: var(--green); }
+body.dark .chip.missed { background: var(--red-bg); color: var(--red); }
+body.dark .chip.today { background: var(--today-bg); color: var(--blue); }
+body.dark .chip.warn { background: var(--amber-bg); color: var(--amber); }
