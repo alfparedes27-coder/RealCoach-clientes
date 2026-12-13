@@ -56,7 +56,7 @@ export async function renderClients(ctx, view, params = new URLSearchParams()) {
         <span class="rates3">${r.map(pct).join('')}</span>
         <span>${c.has_access === false ? '<span class="chip">Sin acceso</span>' : '<span class="chip ok">Con acceso</span>'}</span>
         <span class="menu-wrap"><button class="icon-btn sm" data-more aria-label="Más opciones">⋯</button>
-          <div class="pop-menu" hidden><button data-edit>Editar datos</button><button data-arch>${c.active === false ? 'Reactivar' : 'Archivar'}</button></div></span>
+          <div class="pop-menu" hidden>${c.has_access === false ? '<button data-access>Dar acceso a la app</button>' : ''}<button data-edit>Editar datos</button><button data-arch>${c.active === false ? 'Reactivar' : 'Archivar'}</button></div></span>
       </div>`).join('') || '<p class="muted pad">Sin resultados.</p>'}</div>`;
     list.querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.sort; state.sort = state.sort === k ? '-' + k : k; draw(); }));
     list.querySelectorAll('.crow[data-id]').forEach((row) => {
@@ -64,6 +64,8 @@ export async function renderClients(ctx, view, params = new URLSearchParams()) {
       const pop = row.querySelector('.pop-menu');
       row.querySelector('[data-more]').addEventListener('click', (e) => { e.stopPropagation(); const was = pop.hidden; view.querySelectorAll('.pop-menu').forEach((m) => { m.hidden = true; }); pop.hidden = !was; });
       row.querySelector('[data-edit]').addEventListener('click', () => editClientDialog(ctx, c));
+      const acc = row.querySelector('[data-access]');
+      if (acc) acc.addEventListener('click', () => giveAccessDialog(ctx, c));
       row.querySelector('[data-arch]').addEventListener('click', async () => {
         try { const u = await ctx.store.updateProfile(c.id, { active: c.active === false }); Object.assign(c, u); toast(u.active ? 'Cliente reactivado' : 'Cliente archivado'); draw(); }
         catch (err) { toast(err.message, 'err'); }
@@ -74,6 +76,24 @@ export async function renderClients(ctx, view, params = new URLSearchParams()) {
   view.querySelector('#cq').addEventListener('input', (e) => { state.q = e.target.value; draw(); });
   view.addEventListener('click', (e) => { if (!e.target.closest('.menu-wrap')) view.querySelectorAll('.pop-menu').forEach((m) => { m.hidden = true; }); });
   draw();
+}
+
+// Mensaje con los datos de acceso, listo para copiar o enviar por WhatsApp.
+function accessMessage(name, email, password) {
+  const link = location.href.split('#')[0];
+  return `Hola ${name.split(' ')[0]} 👋 Te comparto tu acceso a Real Coach, donde verás tus entrenamientos:\n\n${link}\n\nCorreo: ${email}\nContraseña: ${password}\n\nCuando entres, toca el menú del navegador y elige "Agregar a pantalla de inicio" para tenerla como una app.`;
+}
+function shareBox(msg) {
+  return `<p class="muted">Mensaje listo para enviar a tu cliente:</p>
+    <pre class="share-msg">${esc(msg)}</pre>
+    <div class="row gap">
+      <button class="btn" data-copy>Copiar mensaje</button>
+      <a class="btn whatsapp" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">Enviar por WhatsApp</a>
+    </div>`;
+}
+function wireShare(el, msg) {
+  const b = el.querySelector('[data-copy]');
+  if (b) b.addEventListener('click', async () => { try { await navigator.clipboard.writeText(msg); toast('Mensaje copiado'); } catch { toast('No se pudo copiar; selecciónalo a mano', 'err'); } });
 }
 
 function addClientDialog(ctx) {
@@ -89,6 +109,10 @@ function addClientDialog(ctx) {
   m.el.querySelector('#f').addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
+    // Si ya está importado sin acceso, crear otro cliente dejaría su historial aparte.
+    const clients = ctx.cache.clients || await ctx.store.listClients();
+    const twin = clients.find((c) => c.has_access === false && norm(c.full_name) === norm(fd.full_name));
+    if (twin && !confirm(`Ya tienes a ${twin.full_name} importado sin acceso a la app.\n\nSi es la misma persona, cancela y usa "Dar acceso" en su ficha para que conserve su historial y sus notas.\n\n¿Crear un cliente nuevo de todas formas?`)) return;
     const btn = e.target.querySelector('.btn.primary'); btn.disabled = true; btn.textContent = 'Creando…';
     try {
       await ctx.store.addClient(fd);
@@ -100,6 +124,42 @@ function addClientDialog(ctx) {
       m.el.querySelector('[data-done]').addEventListener('click', () => { m.close(); ctx.rerender(); });
     } catch (err) {
       btn.disabled = false; btn.textContent = 'Crear acceso';
+      toast(err.message, 'err');
+    }
+  });
+}
+
+// Cliente importado (sin acceso): crea su cuenta y conserva todo lo suyo.
+function giveAccessDialog(ctx, client) {
+  const pw = 'Real' + Math.floor(1000 + Math.random() * 9000);
+  const m = openModal(`<div class="modal-head"><h2>Dar acceso a la app</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+    <form class="modal-body form" id="f">
+      <p>${esc(client.full_name || '')} conservará sus entrenamientos, comentarios, fotos, notas privadas y programas asignados.</p>
+      <label>Correo<input name="email" type="email" required placeholder="cliente@correo.com" autocomplete="off"></label>
+      <label>Contraseña<input name="password" required minlength="6" value="${pw}"></label>
+      <p class="muted small">Tu cliente entrará con ese correo y esta contraseña.</p>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Dar acceso</button></div>
+    </form>`);
+  m.el.querySelector('#f').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    const name = client.full_name || fd.email;
+    const btn = e.target.querySelector('.btn.primary'); btn.disabled = true; btn.textContent = 'Creando…';
+    try {
+      const p = await ctx.store.giveAccess(client.id, { full_name: name, email: fd.email, password: fd.password });
+      ctx.cache.clients = null;
+      const msg = accessMessage(name, fd.email, fd.password);
+      m.el.querySelector('#f').outerHTML = `<div class="modal-body"><p class="ok-text">✓ Listo, ${esc(name)} ya tiene acceso y conserva todo lo suyo.</p>${shareBox(msg)}
+        <div class="modal-foot"><button class="btn primary" data-done>Terminar</button></div></div>`;
+      wireShare(m.el, msg);
+      // El cliente ahora vive en su cuenta nueva (otro identificador).
+      m.el.querySelector('[data-done]').addEventListener('click', () => {
+        m.close();
+        const next = `#/cliente/${p.id}`;
+        if (location.hash !== next) location.hash = next; else ctx.rerender();
+      });
+    } catch (err) {
+      btn.disabled = false; btn.textContent = 'Dar acceso';
       toast(err.message, 'err');
     }
   });
@@ -161,6 +221,7 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
       <div class="crail-sep"></div>
       ${TABS.map((s) => `<button class="crail-tab ${s.key === tab ? 'on' : ''}" data-tab="${s.key}" title="${s.label}">${icon(s.ic, 19)}<span>${s.label}</span></button>`).join('')}
       <span class="grow"></span>
+      ${client.has_access === false ? `<button class="crail-tab" id="give-access" title="Dar acceso a la app">${icon('users', 19)}<span>Dar acceso a la app</span></button>` : ''}
       <button class="crail-tab" id="edit-client" title="Ajustes del cliente">${icon('gear', 19)}<span>Ajustes</span></button>
       <button class="crail-toggle" id="rail-toggle" title="${open ? 'Ocultar' : 'Mostrar'} etiquetas">${open ? '‹' : '›'}</button>
       <div class="rail-pop" id="rail-pop" hidden>
@@ -234,6 +295,8 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
     pop.querySelectorAll('.rail-list a[data-n]').forEach((a) => { a.hidden = q && !a.dataset.n.includes(q); });
   });
   view.querySelector('#edit-client').addEventListener('click', () => editClientDialog(ctx, client));
+  const ga = view.querySelector('#give-access');
+  if (ga) ga.addEventListener('click', () => giveAccessDialog(ctx, client));
 
   // Atajos de la barra lateral (como TrueCoach: n = notas, m = cumplimiento, c = comentarios)
   const onKey = (e) => {

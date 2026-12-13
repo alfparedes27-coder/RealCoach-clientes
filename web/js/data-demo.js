@@ -203,6 +203,13 @@ export function createDemoStore() {
       return clone(p);
     },
     async updatePhoto(id, caption) { const p = db.photos.find((x) => x.id === id); p.caption = caption; save(); return clone(p); },
+    async giveAccess(clientId, { full_name, email }) {
+      if (db.profiles.some((p) => p.id !== clientId && (p.email || '').toLowerCase() === email.toLowerCase())) throw new Error('Ya existe un cliente con ese correo.');
+      const p = db.profiles.find((x) => x.id === clientId);
+      if (!p || p.has_access !== false) throw new Error('Este cliente no existe o ya tiene acceso a la app.');
+      Object.assign(p, { email, full_name: p.full_name || full_name, has_access: true, active: true });
+      save(); return clone(p);
+    },
     async createOfflineClient({ full_name, active = true, source = 'truecoach' }) {
       const p = { id: uid(), email: '', full_name, role: 'client', active, has_access: false, source };
       db.profiles.push(p); save(); return clone(p);

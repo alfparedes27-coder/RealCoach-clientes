@@ -598,3 +598,99 @@ drop policy if exists client_notes_all on public.client_notes;
 create policy client_notes_all on public.client_notes for all to authenticated
   using (public.is_coach()) with check (public.is_coach());
 grant select, insert, update, delete on public.client_notes to authenticated;
+
+-- =====================================================================
+--  VERSIÓN 6 — dar acceso a un cliente importado sin perder nada
+-- =====================================================================
+-- La app crea la cuenta del cliente (como en "Agregar cliente") y luego
+-- llama a esta función, que pasa todo lo del cliente importado a la cuenta
+-- nueva y borra el perfil viejo, todo en un solo paso.
+-- Reemplaza a link_client_access (12 de diciembre), que no pasaba las notas
+-- privadas (client_notes) ni los programas asignados (program_assignments):
+-- al borrar el perfil viejo, la base los borraba con él. Se borra la función
+-- vieja y la nueva tiene otro nombre, para que una app sin actualizar no
+-- pueda llamar por error a la versión que pierde notas.
+drop function if exists public.link_client_access(uuid, uuid);
+create or replace function public.give_client_access(p_offline uuid, p_account uuid)
+returns public.profiles
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  off public.profiles;
+  acc public.profiles;
+  fk  record;
+  left_over boolean;
+begin
+  if not public.is_coach() then
+    raise exception 'Solo el entrenador puede dar acceso.';
+  end if;
+  if p_offline = p_account then
+    raise exception 'La cuenta nueva y el cliente importado son el mismo.';
+  end if;
+
+  select * into off from public.profiles where id = p_offline for update;
+  if off.id is null or off.role <> 'client' or off.has_access then
+    raise exception 'Este cliente no existe o ya tiene acceso a la app.';
+  end if;
+
+  select * into acc from public.profiles where id = p_account for update;
+  if acc.id is null or acc.role <> 'client' or not acc.has_access
+     or not exists (select 1 from auth.users u where u.id = p_account) then
+    raise exception 'No encontré la cuenta nueva del cliente.';
+  end if;
+  -- Solo se une a una cuenta vacía, para no mezclar a dos clientes.
+  if exists (select 1 from public.workouts            where client_id = p_account)
+     or exists (select 1 from public.client_photos    where client_id = p_account)
+     or exists (select 1 from public.client_notes     where client_id = p_account)
+     or exists (select 1 from public.program_assignments where client_id = p_account) then
+    raise exception 'Ese correo ya pertenece a un cliente con datos en la app. Usa otro correo.';
+  end if;
+
+  update public.workouts            set client_id   = p_account where client_id   = p_offline;
+  update public.client_photos       set client_id   = p_account where client_id   = p_offline;
+  update public.client_photos       set uploaded_by = p_account where uploaded_by = p_offline;
+  update public.comments            set author_id   = p_account where author_id   = p_offline;
+  update public.client_notes        set client_id   = p_account where client_id   = p_offline;
+  update public.program_assignments set client_id   = p_account where client_id   = p_offline;
+
+  -- Red de seguridad: si alguna tabla (también una que se agregue en el
+  -- futuro) todavía apunta al perfil viejo, se cancela todo en vez de borrar.
+  for fk in
+    select c.conrelid::regclass as tbl, a.attname as col
+      from pg_constraint c
+      join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
+     where c.contype = 'f' and c.confrelid = 'public.profiles'::regclass
+  loop
+    execute format('select exists (select 1 from %s where %I = $1)', fk.tbl, fk.col)
+      into left_over using p_offline;
+    if left_over then
+      raise exception 'Quedan datos del cliente en % (%). No se cambió nada.', fk.tbl, fk.col;
+    end if;
+  end loop;
+
+  update public.profiles
+     set full_name = coalesce(nullif(trim(off.full_name), ''), acc.full_name),
+         notes     = coalesce(off.notes, acc.notes),
+         source    = off.source,
+         active    = true
+   where id = p_account
+  returning * into acc;
+
+  delete from public.profiles where id = p_offline;
+  return acc;
+end;
+$$;
+revoke all on function public.give_client_access(uuid, uuid) from public, anon;
+grant execute on function public.give_client_access(uuid, uuid) to authenticated;
+
+-- Las fotos de un cliente importado quedan en la carpeta de su perfil viejo.
+-- El cliente puede verlas si la foto está registrada a su nombre.
+drop policy if exists "client photos read" on storage.objects;
+create policy "client photos read" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'client-photos'
+         and ((storage.foldername(name))[1] = auth.uid()::text
+              or public.is_coach()
+              or exists (select 1 from public.client_photos p
+                         where p.path = storage.objects.name and p.client_id = auth.uid())));
