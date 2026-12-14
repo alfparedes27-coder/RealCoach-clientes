@@ -809,3 +809,228 @@ end;
 $$;
 revoke all on function public.publish_workouts(uuid, date, date) from public, anon;
 grant execute on function public.publish_workouts(uuid, date, date) to authenticated;
+
+-- =====================================================================
+--  VERSIÓN 9 — enlace temporal de invitado (sin usuario ni contraseña)
+-- =====================================================================
+-- Para clientes que no tienen cuenta (por ejemplo, los que entrenan contigo
+-- en persona y se van de viaje): creas un enlace con fecha de inicio y de
+-- fin, programas sus entrenamientos en el calendario de siempre y le mandas
+-- el enlace. Quien abre el enlace ve SOLO los entrenamientos de ese cliente
+-- entre esas fechas, puede anotar lo que hizo y nada más. El enlace deja de
+-- funcionar solo al terminar el último día (hora de Ecuador) y lo puedes
+-- desactivar antes cuando quieras.
+create table if not exists public.guest_links (
+  id             uuid primary key default gen_random_uuid(),
+  client_id      uuid not null references public.profiles(id) on delete cascade,
+  token          text not null unique
+                   default translate(encode(extensions.gen_random_bytes(24), 'base64'), '+/', '-_'),
+  start_date     date not null,
+  end_date       date not null,
+  revoked_at     timestamptz,
+  opened_count   int not null default 0,
+  last_opened_at timestamptz,
+  created_at     timestamptz not null default now(),
+  constraint guest_links_dates check (end_date >= start_date and end_date - start_date <= 92)
+);
+create index if not exists guest_links_client on public.guest_links (client_id);
+
+alter table public.guest_links enable row level security;
+drop policy if exists guest_links_all on public.guest_links;
+create policy guest_links_all on public.guest_links for all to authenticated
+  using (public.is_coach()) with check (public.is_coach());
+grant select, insert, update, delete on public.guest_links to authenticated;
+revoke all on public.guest_links from anon;
+
+-- Enlace válido = existe, no está desactivado y hoy (Ecuador) no pasó del último día.
+create or replace function public.guest_link_active(p_token text)
+returns public.guest_links
+language sql stable security definer
+set search_path = public
+as $$
+  select * from public.guest_links
+   where token = p_token
+     and length(p_token) >= 24
+     and revoked_at is null
+     and (now() at time zone 'America/Guayaquil')::date <= end_date
+   limit 1;
+$$;
+revoke all on function public.guest_link_active(text) from public, anon, authenticated;
+
+-- Lo que ve el invitado: su nombre de pila, las fechas y sus entrenamientos
+-- de esas fechas (sin borradores, notas privadas ni nada de otros clientes).
+create or replace function public.guest_view(p_token text)
+returns jsonb
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  l public.guest_links;
+  nm text;
+begin
+  l := public.guest_link_active(p_token);
+  if l.id is null then
+    return jsonb_build_object('ok', false);
+  end if;
+  update public.guest_links set opened_count = opened_count + 1, last_opened_at = now() where id = l.id;
+  select split_part(trim(coalesce(full_name, '')), ' ', 1) into nm from public.profiles where id = l.client_id;
+  return jsonb_build_object(
+    'ok', true,
+    'name', nm,
+    'start_date', l.start_date,
+    'end_date', l.end_date,
+    'workouts', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', w.id, 'date', w.date, 'position', w.position, 'kind', w.kind, 'title', w.title,
+               'notes', w.notes, 'warmup', w.warmup, 'cooldown', w.cooldown, 'items', w.items,
+               'results', w.results, 'client_comment', w.client_comment, 'completed_at', w.completed_at,
+               'missed_at', w.missed_at, 'missed_reason', w.missed_reason)
+             order by w.date, w.position)
+        from public.workouts w
+       where w.client_id = l.client_id and not w.draft and w.date between l.start_date and l.end_date), '[]'::jsonb)
+  );
+end;
+$$;
+
+-- El invitado anota lo que hizo (solo resultados, comentario y "terminé").
+create or replace function public.guest_log(
+  p_token text, p_workout_id uuid, p_results jsonb, p_comment text, p_completed boolean
+)
+returns jsonb
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  l public.guest_links;
+  w public.workouts;
+begin
+  l := public.guest_link_active(p_token);
+  if l.id is null then raise exception 'Este enlace ya no está activo.'; end if;
+  if pg_column_size(p_results) > 60000 or length(coalesce(p_comment, '')) > 4000 then
+    raise exception 'El texto es demasiado largo.';
+  end if;
+  update public.workouts
+     set results        = coalesce(p_results, '{}'::jsonb),
+         client_comment = nullif(trim(coalesce(p_comment, '')), ''),
+         completed_at   = case when p_completed then coalesce(completed_at, now()) else null end,
+         missed_at      = case when p_completed then null else missed_at end,
+         missed_reason  = case when p_completed then null else missed_reason end,
+         updated_at     = now()
+   where id = p_workout_id and client_id = l.client_id and kind = 'workout' and not draft
+     and date between l.start_date and l.end_date
+  returning * into w;
+  if w.id is null then raise exception 'No autorizado'; end if;
+  return jsonb_build_object('id', w.id, 'results', w.results, 'client_comment', w.client_comment,
+    'completed_at', w.completed_at, 'missed_at', w.missed_at, 'missed_reason', w.missed_reason);
+end;
+$$;
+
+-- "No pude hacerlo" (o quitarlo) desde el enlace.
+create or replace function public.guest_set_status(p_token text, p_workout_id uuid, p_status text, p_reason text default null)
+returns jsonb
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  l public.guest_links;
+  w public.workouts;
+begin
+  l := public.guest_link_active(p_token);
+  if l.id is null then raise exception 'Este enlace ya no está activo.'; end if;
+  if p_status not in ('done', 'missed', 'clear') then raise exception 'Estado no válido'; end if;
+  update public.workouts
+     set completed_at  = case when p_status = 'done' then coalesce(completed_at, now()) else null end,
+         missed_at     = case when p_status = 'missed' then coalesce(missed_at, now()) else null end,
+         missed_reason = case when p_status = 'missed' then left(nullif(trim(coalesce(p_reason, '')), ''), 200) else null end,
+         updated_at    = now()
+   where id = p_workout_id and client_id = l.client_id and kind = 'workout' and not draft
+     and date between l.start_date and l.end_date
+  returning * into w;
+  if w.id is null then raise exception 'No autorizado'; end if;
+  return jsonb_build_object('id', w.id, 'results', w.results, 'client_comment', w.client_comment,
+    'completed_at', w.completed_at, 'missed_at', w.missed_at, 'missed_reason', w.missed_reason);
+end;
+$$;
+
+revoke all on function public.guest_view(text) from public;
+revoke all on function public.guest_log(text, uuid, jsonb, text, boolean) from public;
+revoke all on function public.guest_set_status(text, uuid, text, text) from public;
+grant execute on function public.guest_view(text) to anon, authenticated;
+grant execute on function public.guest_log(text, uuid, jsonb, text, boolean) to anon, authenticated;
+grant execute on function public.guest_set_status(text, uuid, text, text) to anon, authenticated;
+
+-- Si a un invitado luego le das acceso a la app, sus enlaces pasan con él
+-- (misma función de la VERSIÓN 6, con una línea más para guest_links).
+create or replace function public.give_client_access(p_offline uuid, p_account uuid)
+returns public.profiles
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  off public.profiles;
+  acc public.profiles;
+  fk  record;
+  left_over boolean;
+begin
+  if not public.is_coach() then
+    raise exception 'Solo el entrenador puede dar acceso.';
+  end if;
+  if p_offline = p_account then
+    raise exception 'La cuenta nueva y el cliente importado son el mismo.';
+  end if;
+
+  select * into off from public.profiles where id = p_offline for update;
+  if off.id is null or off.role <> 'client' or off.has_access then
+    raise exception 'Este cliente no existe o ya tiene acceso a la app.';
+  end if;
+
+  select * into acc from public.profiles where id = p_account for update;
+  if acc.id is null or acc.role <> 'client' or not acc.has_access
+     or not exists (select 1 from auth.users u where u.id = p_account) then
+    raise exception 'No encontré la cuenta nueva del cliente.';
+  end if;
+  -- Solo se une a una cuenta vacía, para no mezclar a dos clientes.
+  if exists (select 1 from public.workouts            where client_id = p_account)
+     or exists (select 1 from public.client_photos    where client_id = p_account)
+     or exists (select 1 from public.client_notes     where client_id = p_account)
+     or exists (select 1 from public.program_assignments where client_id = p_account) then
+    raise exception 'Ese correo ya pertenece a un cliente con datos en la app. Usa otro correo.';
+  end if;
+
+  update public.workouts            set client_id   = p_account where client_id   = p_offline;
+  update public.client_photos       set client_id   = p_account where client_id   = p_offline;
+  update public.client_photos       set uploaded_by = p_account where uploaded_by = p_offline;
+  update public.comments            set author_id   = p_account where author_id   = p_offline;
+  update public.client_notes        set client_id   = p_account where client_id   = p_offline;
+  update public.program_assignments set client_id   = p_account where client_id   = p_offline;
+  update public.guest_links         set client_id   = p_account where client_id   = p_offline;
+
+  -- Red de seguridad: si alguna tabla (también una que se agregue en el
+  -- futuro) todavía apunta al perfil viejo, se cancela todo en vez de borrar.
+  for fk in
+    select c.conrelid::regclass as tbl, a.attname as col
+      from pg_constraint c
+      join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
+     where c.contype = 'f' and c.confrelid = 'public.profiles'::regclass
+  loop
+    execute format('select exists (select 1 from %s where %I = $1)', fk.tbl, fk.col)
+      into left_over using p_offline;
+    if left_over then
+      raise exception 'Quedan datos del cliente en % (%). No se cambió nada.', fk.tbl, fk.col;
+    end if;
+  end loop;
+
+  update public.profiles
+     set full_name = coalesce(nullif(trim(off.full_name), ''), acc.full_name),
+         notes     = coalesce(off.notes, acc.notes),
+         source    = off.source,
+         active    = true
+   where id = p_account
+  returning * into acc;
+
+  delete from public.profiles where id = p_offline;
+  return acc;
+end;
+$$;
+revoke all on function public.give_client_access(uuid, uuid) from public, anon;
+grant execute on function public.give_client_access(uuid, uuid) to authenticated;

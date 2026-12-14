@@ -22,6 +22,8 @@ function friendly(error) {
   return m;
 }
 const check = ({ data, error }) => { if (error) throw new Error(friendly(error)); return data; };
+const guestSchema = (e) => (/guest_links|schema cache|does not exist/i.test(e.message)
+  ? new Error('Falta actualizar la base de datos: en Supabase → SQL Editor ejecuta la parte "VERSIÓN 9" de schema.sql.') : e);
 
 export async function createSupabaseStore(url, key) {
   const { createClient } = await import(LIB);
@@ -240,6 +242,23 @@ export async function createSupabaseStore(url, key) {
       return count;
     },
 
+    // ---------- Enlaces de invitado (sin usuario) ----------
+    async createGuestClient({ full_name, email = null }) {
+      return check(await sb.from('profiles').insert({ full_name, email: email || null, role: 'client', has_access: false, active: true, source: 'guest' }).select().single());
+    },
+    async listGuestLinks(clientId) {
+      try {
+        return check(await sb.from('guest_links').select('*').eq('client_id', clientId).order('created_at', { ascending: false }));
+      } catch (e) { throw guestSchema(e); }
+    },
+    async createGuestLink(clientId, start_date, end_date) {
+      try {
+        return check(await sb.from('guest_links').insert({ client_id: clientId, start_date, end_date }).select().single());
+      } catch (e) { throw guestSchema(e); }
+    },
+    async updateGuestLink(id, patch) { return check(await sb.from('guest_links').update(patch).eq('id', id).select().single()); },
+    async revokeGuestLink(id) { return this.updateGuestLink(id, { revoked_at: new Date().toISOString() }); },
+
     // ---------- Programas ----------
     async listPrograms() {
       return check(await sb.from('programs')
@@ -303,6 +322,22 @@ export async function createSupabaseStore(url, key) {
         n++; if (onProgress) onProgress(n, list.length);
       }
       return n;
+    },
+  };
+}
+
+// Vista del invitado: no inicia sesión; todo pasa por funciones que validan el enlace.
+export async function createGuestStore(url, key, token) {
+  const { createClient } = await import(LIB);
+  const sb = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'realcoach-guest' } });
+  return {
+    mode: 'supabase',
+    async view() { return check(await sb.rpc('guest_view', { p_token: token })); },
+    async log(id, results, comment, completed) {
+      return check(await sb.rpc('guest_log', { p_token: token, p_workout_id: id, p_results: results, p_comment: comment, p_completed: completed }));
+    },
+    async setStatus(id, status, reason = null) {
+      return check(await sb.rpc('guest_set_status', { p_token: token, p_workout_id: id, p_status: status, p_reason: reason }));
     },
   };
 }

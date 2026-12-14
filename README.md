@@ -48,6 +48,15 @@ y toca **Dar acceso a la app** (no uses "+ Agregar cliente", que crearía otro c
 Antes de usarlo la primera vez, ejecuta en Supabase → SQL Editor la parte **VERSIÓN 6** de `supabase/schema.sql`
 (o el archivo completo: se puede ejecutar de nuevo sin perder datos).
 
+**Invitado temporal (sin usuario):** para clientes que no tienen cuenta y se van unos días (un fin de semana,
+las fiestas). En **Clientes → + Invitado temporal** pones su nombre (o eliges uno que ya tengas), las fechas y
+listo: te da un enlace para enviar por WhatsApp o por correo. Programas sus entrenamientos en su calendario de
+siempre y aparecen solos en el enlace, aunque ya lo hayas enviado. Quien abre el enlace ve solo los
+entrenamientos de esas fechas (sin notas privadas ni nada de otros clientes), puede anotar lo que hizo y marcar
+"Terminé". El enlace deja de funcionar al terminar el último día (hora de Ecuador) y lo puedes desactivar antes
+desde la ficha del cliente → **Enlace de invitado**. Antes de usarlo la primera vez, ejecuta en Supabase la parte
+**VERSIÓN 9** de `supabase/schema.sql`.
+
 Cambiar la contraseña de un cliente: Supabase → Authentication → Users → el usuario → Reset password / Update.
 
 ## Recuperar contraseña

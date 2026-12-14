@@ -7,6 +7,7 @@ import {
 } from './util.js';
 
 import { renderCalendar, threadHTML, wireThreads, firstName, NOTE_COLORS } from './calendar.js';
+import { newGuestDialog, guestLinksDialog } from './guest-links.js';
 
 // =====================================================================
 //  LISTA DE CLIENTES
@@ -14,11 +15,12 @@ import { renderCalendar, threadHTML, wireThreads, firstName, NOTE_COLORS } from 
 export async function renderClients(ctx, view, params = new URLSearchParams()) {
   const state = { tab: params.get('tab') === 'archivados' ? 'arch' : 'act', q: '', sort: 'name' };
   view.innerHTML = `<div class="page clients-page"><div class="page-head"><h1>Clientes</h1>
-    <div class="row gap"><button class="btn primary" id="add-client">+ Agregar cliente</button><a class="btn ghost" href="#/importar">Importar desde TrueCoach</a></div></div>
+    <div class="row gap"><button class="btn primary" id="add-client">+ Agregar cliente</button><button class="btn" id="add-guest" title="Enlace sin usuario, por unos días">+ Invitado temporal</button><a class="btn ghost" href="#/importar">Importar desde TrueCoach</a></div></div>
     <div class="ctabs"><button data-ct="act">Activos <span class="cnt" id="n-act">·</span></button><button data-ct="arch">Archivados <span class="cnt" id="n-arch">·</span></button></div>
     <input class="search" id="cq" type="search" placeholder="Buscar clientes" autocomplete="off">
     <div id="client-list"><p class="muted">Cargando…</p></div></div>`;
   view.querySelector('#add-client').addEventListener('click', () => addClientDialog(ctx));
+  view.querySelector('#add-guest').addEventListener('click', () => newGuestDialog(ctx));
 
   const t = today();
   const [clients, ws] = await Promise.all([ctx.store.listClients(), ctx.store.workoutsBetween(addDays(t, -90), addDays(t, 60))]);
@@ -54,9 +56,9 @@ export async function renderClients(ctx, view, params = new URLSearchParams()) {
         <a class="cname" href="#/cliente/${esc(c.id)}"><span class="avatar sm">${esc((c.full_name || c.email || '?').split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase())}</span>${esc(c.full_name || c.email)}</a>
         <span>${state.tab === 'act' ? dueChip(next) : '<span class="muted small">Archivado</span>'}</span>
         <span class="rates3">${r.map(pct).join('')}</span>
-        <span>${c.has_access === false ? '<span class="chip">Sin acceso</span>' : '<span class="chip ok">Con acceso</span>'}</span>
+        <span>${c.has_access === false ? (c.source === 'guest' ? '<span class="chip">Invitado</span>' : '<span class="chip">Sin acceso</span>') : '<span class="chip ok">Con acceso</span>'}</span>
         <span class="menu-wrap"><button class="icon-btn sm" data-more aria-label="Más opciones">⋯</button>
-          <div class="pop-menu" hidden>${c.has_access === false ? '<button data-access>Dar acceso a la app</button>' : ''}<button data-edit>Editar datos</button><button data-arch>${c.active === false ? 'Reactivar' : 'Archivar'}</button></div></span>
+          <div class="pop-menu" hidden>${c.has_access === false ? '<button data-access>Dar acceso a la app</button>' : ''}<button data-guest>Enlace de invitado</button><button data-edit>Editar datos</button><button data-arch>${c.active === false ? 'Reactivar' : 'Archivar'}</button></div></span>
       </div>`).join('') || '<p class="muted pad">Sin resultados.</p>'}</div>`;
     list.querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.sort; state.sort = state.sort === k ? '-' + k : k; draw(); }));
     list.querySelectorAll('.crow[data-id]').forEach((row) => {
@@ -66,6 +68,7 @@ export async function renderClients(ctx, view, params = new URLSearchParams()) {
       row.querySelector('[data-edit]').addEventListener('click', () => editClientDialog(ctx, c));
       const acc = row.querySelector('[data-access]');
       if (acc) acc.addEventListener('click', () => giveAccessDialog(ctx, c));
+      row.querySelector('[data-guest]').addEventListener('click', () => guestLinksDialog(ctx, c));
       row.querySelector('[data-arch]').addEventListener('click', async () => {
         try { const u = await ctx.store.updateProfile(c.id, { active: c.active === false }); Object.assign(c, u); toast(u.active ? 'Cliente reactivado' : 'Cliente archivado'); draw(); }
         catch (err) { toast(err.message, 'err'); }
@@ -222,6 +225,7 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
       ${TABS.map((s) => `<button class="crail-tab ${s.key === tab ? 'on' : ''}" data-tab="${s.key}" title="${s.label}">${icon(s.ic, 19)}<span>${s.label}</span></button>`).join('')}
       <span class="grow"></span>
       ${client.has_access === false ? `<button class="crail-tab" id="give-access" title="Dar acceso a la app">${icon('users', 19)}<span>Dar acceso a la app</span></button>` : ''}
+      <button class="crail-tab" id="guest-link" title="Enlace de invitado (sin usuario)">${icon('link', 19)}<span>Enlace de invitado</span></button>
       <button class="crail-tab" id="edit-client" title="Ajustes del cliente">${icon('gear', 19)}<span>Ajustes</span></button>
       <button class="crail-toggle" id="rail-toggle" title="${open ? 'Ocultar' : 'Mostrar'} etiquetas">${open ? '‹' : '›'}</button>
       <div class="rail-pop" id="rail-pop" hidden>
@@ -295,6 +299,7 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
     pop.querySelectorAll('.rail-list a[data-n]').forEach((a) => { a.hidden = q && !a.dataset.n.includes(q); });
   });
   view.querySelector('#edit-client').addEventListener('click', () => editClientDialog(ctx, client));
+  view.querySelector('#guest-link').addEventListener('click', () => guestLinksDialog(ctx, client));
   const ga = view.querySelector('#give-access');
   if (ga) ga.addEventListener('click', () => giveAccessDialog(ctx, client));
 

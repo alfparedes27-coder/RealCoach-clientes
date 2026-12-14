@@ -103,6 +103,7 @@ export function createDemoStore() {
   if (!db || !db.profiles) { db = seed(); }
   db.comments = db.comments || []; db.photos = db.photos || [];
   db.notes = db.notes || []; db.programs = db.programs || []; db.pworkouts = db.pworkouts || []; db.assignments = db.assignments || [];
+  db.guestLinks = db.guestLinks || [];
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* sin almacenamiento */ } };
   save();
   const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -140,6 +141,22 @@ export function createDemoStore() {
       const p = { id: uid(), email, full_name, role: 'client', active: true };
       db.profiles.push(p); save(); return clone(p);
     },
+
+    // ---------- Enlaces de invitado ----------
+    async createGuestClient({ full_name, email = null }) {
+      const p = { id: uid(), email: email || null, full_name, role: 'client', active: true, has_access: false, source: 'guest' };
+      db.profiles.push(p); save(); return clone(p);
+    },
+    async listGuestLinks(clientId) { return clone(db.guestLinks.filter((l) => l.client_id === clientId)).sort((a, b) => (a.created_at < b.created_at ? 1 : -1)); },
+    async createGuestLink(clientId, start_date, end_date) {
+      if (end_date < start_date) throw new Error('La fecha final no puede ser antes de la inicial.');
+      const bytes = new Uint8Array(24); crypto.getRandomValues(bytes);
+      const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_');
+      const l = { id: uid(), client_id: clientId, token, start_date, end_date, revoked_at: null, opened_count: 0, last_opened_at: null, created_at: new Date().toISOString() };
+      db.guestLinks.push(l); save(); return clone(l);
+    },
+    async updateGuestLink(id, patch) { const l = db.guestLinks.find((x) => x.id === id); Object.assign(l, patch); save(); return clone(l); },
+    async revokeGuestLink(id) { return this.updateGuestLink(id, { revoked_at: new Date().toISOString() }); },
 
     async listExercises() { return clone(db.exercises).sort((a, b) => a.name.localeCompare(b.name)); },
     async saveExercise(ex) {
@@ -325,6 +342,44 @@ export function createDemoStore() {
       }
       try { save(); } catch { /* */ }
       return n;
+    },
+  };
+}
+
+// Vista del invitado en modo demo (mismas reglas que las funciones de Supabase).
+export function createDemoGuestStore(token) {
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+  const active = (db) => (db.guestLinks || []).find((l) => l.token === token && !l.revoked_at && today() <= l.end_date);
+  const find = (db, id) => { const l = active(db); if (!l) throw new Error('Este enlace ya no está activo.');
+    const w = (db.workouts || []).find((x) => x.id === id && x.client_id === l.client_id && x.kind !== 'rest' && !x.draft && x.date >= l.start_date && x.date <= l.end_date);
+    if (!w) throw new Error('No autorizado'); return w; };
+  const out = (w) => ({ id: w.id, results: w.results, client_comment: w.client_comment, completed_at: w.completed_at, missed_at: w.missed_at, missed_reason: w.missed_reason });
+  const write = (db) => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* */ } };
+  return {
+    mode: 'demo',
+    async view() {
+      const db = load(); const l = active(db);
+      if (!l) return { ok: false };
+      l.opened_count = (l.opened_count || 0) + 1; l.last_opened_at = new Date().toISOString(); write(db);
+      const c = db.profiles.find((p) => p.id === l.client_id) || {};
+      const ws = db.workouts.filter((w) => w.client_id === l.client_id && !w.draft && w.date >= l.start_date && w.date <= l.end_date)
+        .sort((a, b) => (a.date === b.date ? (a.position || 0) - (b.position || 0) : a.date < b.date ? -1 : 1))
+        .map(({ id, date, position, kind, title, notes, warmup, cooldown, items, results, client_comment, completed_at, missed_at, missed_reason }) =>
+          ({ id, date, position, kind, title, notes, warmup, cooldown, items, results, client_comment, completed_at, missed_at, missed_reason }));
+      return { ok: true, name: (c.full_name || '').trim().split(' ')[0], start_date: l.start_date, end_date: l.end_date, workouts: JSON.parse(JSON.stringify(ws)) };
+    },
+    async log(id, results, comment, completed) {
+      const db = load(); const w = find(db, id);
+      Object.assign(w, { results: results || {}, client_comment: (comment || '').trim() || null,
+        completed_at: completed ? (w.completed_at || new Date().toISOString()) : null,
+        missed_at: completed ? null : w.missed_at, missed_reason: completed ? null : w.missed_reason });
+      write(db); return out(w);
+    },
+    async setStatus(id, status, reason = null) {
+      const db = load(); const w = find(db, id);
+      Object.assign(w, { completed_at: status === 'done' ? (w.completed_at || new Date().toISOString()) : null,
+        missed_at: status === 'missed' ? (w.missed_at || new Date().toISOString()) : null, missed_reason: status === 'missed' ? reason : null });
+      write(db); return out(w);
     },
   };
 }

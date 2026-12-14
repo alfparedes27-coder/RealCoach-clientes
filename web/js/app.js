@@ -6,6 +6,7 @@ import { renderClients, renderClientArea, renderLibrary, renderActivity } from '
 import { renderImporter } from './importer.js';
 import { renderPrograms, renderProgram } from './programs.js';
 import { renderClientHome, renderClientHistory, renderClientWorkout, renderClientPhotos } from './client.js';
+import { guestToken, renderGuest } from './guest.js';
 
 const app = document.getElementById('app');
 // El enlace del correo "recuperar contraseña" vuelve aquí con #…type=recovery,
@@ -191,7 +192,32 @@ function renderNewPassword(errorMsg = '') {
   });
 }
 
+// Enlace de invitado (#/invitado/<token>): se muestra sin iniciar sesión.
+const guest = { token: null, store: null, state: {} };
+async function routeGuest(g) {
+  try {
+    if (guest.token !== g.token) {
+      guest.token = g.token; guest.state = {};
+      if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+        const { createGuestStore } = await import('./data-supabase.js');
+        guest.store = await createGuestStore(SUPABASE_URL, SUPABASE_ANON_KEY, g.token);
+      } else {
+        const { createDemoGuestStore } = await import('./data-demo.js');
+        guest.store = createDemoGuestStore(g.token);
+      }
+    }
+    await renderGuest(app, guest.store, g.token, g.workoutId, guest.state);
+  } catch (err) {
+    console.error(err);
+    guest.state = {};
+    app.innerHTML = `<div class="page"><div class="error-box"><h2>No se pudo abrir</h2><p>${esc(err.message)}</p>
+      <button class="btn" onclick="location.reload()">Reintentar</button></div></div>`;
+  }
+}
+
 async function boot() {
+  const g = guestToken();
+  if (g) return routeGuest(g);
   app.innerHTML = '<div class="splash"><span class="logo big">RC</span></div>';
   try {
     if (SUPABASE_URL && SUPABASE_ANON_KEY) {
@@ -218,5 +244,10 @@ async function boot() {
   route();
 }
 
-window.addEventListener('hashchange', () => { if (ctx.store) route(); });
+window.addEventListener('hashchange', () => {
+  const g = guestToken();
+  if (g) return routeGuest(g);
+  if (guest.token) { guest.token = null; return boot(); }
+  if (ctx.store) route();
+});
 boot();
