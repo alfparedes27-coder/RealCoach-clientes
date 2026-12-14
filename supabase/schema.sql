@@ -694,3 +694,118 @@ create policy "client photos read" on storage.objects
               or public.is_coach()
               or exists (select 1 from public.client_photos p
                          where p.path = storage.objects.name and p.client_id = auth.uid())));
+
+-- =====================================================================
+--  VERSIÓN 8 — borradores: la semana se prepara sin que el cliente la vea
+-- =====================================================================
+-- Un entrenamiento con draft = true solo lo ve el entrenador. El cliente no
+-- lo ve, no puede registrarlo ni comentarlo, hasta que el entrenador lo
+-- publica (por ejemplo con "Publicar semana"). Todo lo que ya existe queda
+-- publicado (draft = false), así que nada cambia para los clientes.
+alter table public.workouts add column if not exists draft boolean not null default false;
+create index if not exists workouts_drafts on public.workouts (client_id, date) where draft;
+
+drop policy if exists workouts_select on public.workouts;
+create policy workouts_select on public.workouts
+  for select to authenticated
+  using ((client_id = auth.uid() and not draft) or public.is_coach());
+
+drop policy if exists comments_select on public.comments;
+create policy comments_select on public.comments
+  for select to authenticated
+  using (exists (select 1 from public.workouts w
+                 where w.id = workout_id
+                   and ((w.client_id = auth.uid() and not w.draft) or public.is_coach())));
+
+drop policy if exists comments_insert on public.comments;
+create policy comments_insert on public.comments
+  for insert to authenticated
+  with check (exists (select 1 from public.workouts w
+                      where w.id = workout_id
+                        and ((w.client_id = auth.uid() and not w.draft) or public.is_coach())));
+
+-- Las mismas funciones de la VERSIÓN 2, pero un cliente no puede tocar un borrador.
+create or replace function public.log_workout(
+  p_workout_id uuid,
+  p_results    jsonb,
+  p_comment    text,
+  p_completed  boolean
+)
+returns public.workouts
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  w public.workouts;
+begin
+  update public.workouts
+     set results        = coalesce(p_results, '{}'::jsonb),
+         client_comment = p_comment,
+         completed_at   = case when p_completed then coalesce(completed_at, now()) else null end,
+         missed_at      = case when p_completed then null else missed_at end,
+         missed_reason  = case when p_completed then null else missed_reason end,
+         updated_at     = now()
+   where id = p_workout_id
+     and ((client_id = auth.uid() and not draft) or public.is_coach())
+  returning * into w;
+  if w.id is null then
+    raise exception 'No autorizado';
+  end if;
+  return w;
+end;
+$$;
+
+create or replace function public.set_workout_status(
+  p_workout_id uuid,
+  p_status     text,
+  p_reason     text default null
+)
+returns public.workouts
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  w public.workouts;
+begin
+  if p_status not in ('done', 'missed', 'clear') then
+    raise exception 'Estado no válido';
+  end if;
+  update public.workouts
+     set completed_at  = case when p_status = 'done' then coalesce(completed_at, now()) else null end,
+         missed_at     = case when p_status = 'missed' then coalesce(missed_at, now()) else null end,
+         missed_reason = case when p_status = 'missed' then nullif(trim(coalesce(p_reason, '')), '') else null end,
+         updated_at    = now()
+   where id = p_workout_id
+     and ((client_id = auth.uid() and not draft) or public.is_coach())
+  returning * into w;
+  if w.id is null then
+    raise exception 'No autorizado';
+  end if;
+  return w;
+end;
+$$;
+revoke all on function public.set_workout_status(uuid, text, text) from public, anon;
+grant execute on function public.set_workout_status(uuid, text, text) to authenticated;
+
+-- "Publicar semana": pasa a publicados los borradores de un cliente entre dos
+-- fechas y devuelve cuántos publicó. Solo el entrenador.
+create or replace function public.publish_workouts(p_client uuid, p_from date, p_to date)
+returns int
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  n int;
+begin
+  if not public.is_coach() then
+    raise exception 'Solo el entrenador puede publicar.';
+  end if;
+  update public.workouts
+     set draft = false, updated_at = now()
+   where client_id = p_client and draft and date between p_from and p_to;
+  get diagnostics n = row_count;
+  return n;
+end;
+$$;
+revoke all on function public.publish_workouts(uuid, date, date) from public, anon;
+grant execute on function public.publish_workouts(uuid, date, date) to authenticated;

@@ -1,7 +1,7 @@
 // Conexión real con Supabase (se usa cuando config.js tiene la URL y la clave).
 const LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 
-const COLS = ['client_id', 'date', 'position', 'title', 'warmup', 'cooldown', 'items', 'kind', 'notes'];
+const COLS = ['client_id', 'date', 'position', 'title', 'warmup', 'cooldown', 'items', 'kind', 'notes', 'draft'];
 const PHOTOS = 'client-photos';
 const PCOLS = ['name', 'description', 'tags', 'weeks', 'sync_enabled'];
 const PWCOLS = ['program_id', 'day', 'position', 'kind', 'title', 'notes', 'warmup', 'cooldown', 'items'];
@@ -147,6 +147,10 @@ export async function createSupabaseStore(url, key) {
     },
     async workoutsBetween(from, to) {
       return check(await sb.from('workouts').select('*').gte('date', from).lte('date', to).order('date'));
+    },
+    // "Publicar semana": los borradores del cliente entre dos fechas pasan a publicados.
+    async publishWorkouts(clientId, from, to) {
+      return check(await sb.rpc('publish_workouts', { p_client: clientId, p_from: from, p_to: to }));
     },
     // Hecho / faltó (con motivo) / sin registrar.
     async setStatus(id, status, reason = null) {

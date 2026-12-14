@@ -875,3 +875,12 @@ body.dark .chip.done, body.dark .chip.ok { background: var(--green-bg); color: v
 body.dark .chip.missed { background: var(--red-bg); color: var(--red); }
 body.dark .chip.today { background: var(--today-bg); color: var(--blue); }
 body.dark .chip.warn { background: var(--amber-bg); color: var(--amber); }
+
+/* ---------- Borradores (VERSIÓN 8) ---------- */
+.chip.draft { background: var(--amber-bg); color: var(--amber); }
+.calx .tc-card.draft { background: repeating-linear-gradient(135deg, #fff, #fff 6px, #fffaf0 6px, #fffaf0 12px); }
+.calx .tc-card.draft .tc-title { color: var(--amber); }
+.week-drafts { position: sticky; left: 0; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding: .4rem .6rem; margin: .3rem 0; background: var(--amber-bg); color: var(--amber); border-radius: 8px; font-size: .85rem; }
+.week-drafts .spacer { flex: 1; }
+.ed-draft { display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; color: var(--amber); font-weight: 600; cursor: pointer; }
+.ed-draft input { width: auto; margin: 0; }

@@ -108,6 +108,8 @@ export function createDemoStore() {
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const sortW = (a, b) => (a.date === b.date ? (a.position || 0) - (b.position || 0) : a.date < b.date ? -1 : 1);
   let me = null;
+  // Como en la base real: un borrador solo lo ve el entrenador.
+  const visible = (w) => !w.draft || (me && me.role === 'coach');
   const who = () => { if (me) return me; let id; try { id = localStorage.getItem(SESSION); } catch { id = null; } return db.profiles.find((x) => x.id === id) || db.profiles[0]; };
 
   return {
@@ -150,15 +152,15 @@ export function createDemoStore() {
     async deleteExercise(id) { db.exercises = db.exercises.filter((x) => x.id !== id); save(); },
 
     async listWorkouts(clientId, from, to) {
-      return clone(db.workouts.filter((w) => w.client_id === clientId && (!from || w.date >= from) && (!to || w.date <= to))).sort(sortW);
+      return clone(db.workouts.filter((w) => visible(w) && w.client_id === clientId && (!from || w.date >= from) && (!to || w.date <= to))).sort(sortW);
     },
-    async getWorkout(id) { const w = db.workouts.find((x) => x.id === id); return w ? clone(w) : null; },
+    async getWorkout(id) { const w = db.workouts.find((x) => x.id === id && visible(x)); return w ? clone(w) : null; },
     async saveWorkout(w) {
       const { completed_at, missed_at, missed_reason, results, client_comment, ...rest } = w;
       const row = { ...rest, updated_at: new Date().toISOString() };
       const cur = row.id && db.workouts.find((x) => x.id === row.id);
       if (cur) { Object.assign(cur, row); save(); return clone(cur); }
-      const nw = { kind: 'workout', notes: '', ...row, id: uid(), results: {}, completed_at: null, missed_at: null, missed_reason: null, client_comment: '' };
+      const nw = { kind: 'workout', notes: '', draft: false, ...row, id: uid(), results: {}, completed_at: null, missed_at: null, missed_reason: null, client_comment: '' };
       db.workouts.push(nw); save(); return clone(nw);
     },
     async saveWorkouts(list) { const out = []; for (const w of list) out.push(await this.saveWorkout(w)); return out; },
@@ -178,10 +180,16 @@ export function createDemoStore() {
       w.missed_reason = status === 'missed' ? (reason || null) : null;
       save(); return clone(w);
     },
-    async recentCompleted(limit = 40) {
-      return clone(db.workouts.filter((w) => w.completed_at)).sort((a, b) => (a.completed_at < b.completed_at ? 1 : -1)).slice(0, limit);
+    async publishWorkouts(clientId, from, to) {
+      if (!me || me.role !== 'coach') throw new Error('Solo el entrenador puede publicar.');
+      let n = 0;
+      for (const w of db.workouts) if (w.client_id === clientId && w.draft && w.date >= from && w.date <= to) { w.draft = false; n++; }
+      save(); return n;
     },
-    async workoutsBetween(from, to) { return clone(db.workouts.filter((w) => w.date >= from && w.date <= to)).sort(sortW); },
+    async recentCompleted(limit = 40) {
+      return clone(db.workouts.filter((w) => visible(w) && w.completed_at)).sort((a, b) => (a.completed_at < b.completed_at ? 1 : -1)).slice(0, limit);
+    },
+    async workoutsBetween(from, to) { return clone(db.workouts.filter((w) => visible(w) && w.date >= from && w.date <= to)).sort(sortW); },
 
     async listComments(ids) { const s = new Set(ids); return clone(db.comments.filter((c) => s.has(c.workout_id))).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)); },
     async listClientComments(clientId) {

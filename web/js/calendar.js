@@ -141,6 +141,8 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   const byDate = () => { const m = {}; for (const w of workouts) (m[w.date] = m[w.date] || []).push(w); for (const k in m) m[k].sort((a, b) => (a.position || 0) - (b.position || 0)); return m; };
   const commentsFor = (wid, itemId) => comments.filter((c) => c.workout_id === wid && (itemId === undefined || (c.item_id || null) === (itemId || null)));
   const noteOn = (date) => notes.find((n) => n.due === date);
+  const draftsIn = (ws) => { const we = addDays(ws, 6); return workouts.filter((w) => w.draft && w.date >= ws && w.date <= we); };
+  const hasDrafts = (ws) => draftsIn(ws).length > 0;
   const end = () => addDays(start, nWeeks * 7 - 1);
 
   // ---------- Estructura fija: barra superior + zona con desplazamiento ----------
@@ -189,8 +191,9 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
         <button class="tc-ico copy" data-copy="${esc(w.id)}" title="Copiar">${icon('copy', 14)}</button>
         <span class="tc-ico drag" title="Arrastrar para mover (Ctrl = copiar)">${icon('move', 15)}</span></div>`;
     if (w.kind === 'rest') {
-      return `<div class="tc-card rest ${isSel ? 'selected' : ''}" data-id="${esc(w.id)}" draggable="true" tabindex="0">
-        ${head(w.title || 'Descanso')}<div class="tc-intro pre">${esc(w.notes || 'Rest day')}</div></div>`;
+      return `<div class="tc-card rest ${w.draft ? 'draft' : ''} ${isSel ? 'selected' : ''}" data-id="${esc(w.id)}" draggable="true" tabindex="0">
+        ${head(w.title || 'Descanso')}<div class="tc-intro pre">${esc(w.notes || 'Rest day')}</div>
+        ${w.draft ? '<div class="tc-foot"><span class="chip draft">Borrador</span></div>' : ''}</div>`;
     }
     const items = w.items || [];
     const labels = computeLabels(items);
@@ -206,14 +209,15 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
           ${it.rx ? `<div class="tc-rx pre">${esc(it.rx)}</div>` : ''}
           ${pf.results && res && res.text ? `<div class="tc-result pre">${esc(res.text)}</div>` : ''}</div></div>`;
     }).join('')}</div>`).join('');
-    return `<div class="tc-card st-${st.key} ${isSel ? 'selected' : ''}" data-id="${esc(w.id)}" draggable="true" tabindex="0">
+    return `<div class="tc-card st-${st.key} ${w.draft ? 'draft' : ''} ${isSel ? 'selected' : ''}" data-id="${esc(w.id)}" draggable="true" tabindex="0">
       ${head(w.title || 'Entrenamiento')}
       ${w.notes ? `<div class="tc-intro pre">${esc(w.notes)}</div>` : ''}
       ${w.warmup ? `<div class="tc-warm pre">${esc(w.warmup)}</div>` : ''}
       ${blocks}
       ${w.cooldown ? `<div class="tc-cool pre">${esc(w.cooldown)}</div>` : ''}
       ${pf.comments && w.client_comment ? `<div class="tc-ccomment"><b>${esc(firstName(client))}</b><div class="pre">${esc(w.client_comment)}</div></div>` : ''}
-      ${(st.key === 'missed' || ncom) ? `<div class="tc-foot">
+      ${(st.key === 'missed' || ncom || w.draft) ? `<div class="tc-foot">
+        ${w.draft ? '<span class="chip draft">Borrador</span>' : ''}
         ${st.key === 'missed' ? `<span class="chip missed">Faltó${w.missed_reason ? ' · ' + esc(w.missed_reason) : ''}</span>` : ''}
         ${ncom ? `<span class="tc-ncom">${icon('msg', 13)} ${ncom}</span>` : ''}</div>` : ''}
     </div>`;
@@ -273,6 +277,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       <div class="ed-foot">
         <button class="btn sm primary" data-save>Guardar</button>
         <button class="btn sm ghost" data-cancel>Cancelar</button>
+        ${isProg ? '' : `<label class="ed-draft" title="Un borrador solo lo ves tú. ${esc(firstName(client))} lo verá cuando lo publiques."><input type="checkbox" data-draftchk ${d.draft ? 'checked' : ''}> Borrador</label>`}
         <span class="spacer"></span>
         ${saved ? `<button class="tc-ico" data-del title="Eliminar">${icon('trash', 16)}</button>` : ''}
       </div>
@@ -318,7 +323,11 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
           <div class="cal-cards">${cards}</div>
         </div>`;
       }).join('');
-      weeks.push(`<section class="cal-week" data-ws="${ws}">${isProg ? `<div class="prog-week-lbl">Semana ${wk + 1}</div>` : ''}
+      const nd = isProg ? 0 : draftsIn(ws).length;
+      const draftBar = nd ? `<div class="week-drafts"><span class="chip draft">Borrador</span>
+          <span>${nd === 1 ? '1 entrenamiento sin publicar' : `${nd} entrenamientos sin publicar`}. ${esc(firstName(client))} todavía no ${nd === 1 ? 'lo' : 'los'} ve.</span>
+          <span class="spacer"></span><button class="btn sm primary" data-publish="${ws}">Publicar semana</button></div>` : '';
+      weeks.push(`<section class="cal-week ${nd ? 'has-drafts' : ''}" data-ws="${ws}">${isProg ? `<div class="prog-week-lbl">Semana ${wk + 1}</div>` : ''}${draftBar}
         <div class="cal-row" style="grid-template-columns:${cols}">${cells}</div></section>`);
     }
     inner.innerHTML = `${isProg ? '' : `<button class="load-more" data-more="-1">Cargar semanas anteriores</button>`}
@@ -403,6 +412,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   const startEdit = (w) => {
     const draft = JSON.parse(JSON.stringify(w));
     draft.items = (draft.items || []).map(normItem);
+    if (!w.id && !isProg && draft.draft === undefined) draft.draft = hasDrafts(startOfWeek(draft.date));
     editing = { draft, dirty: false, isNew: !w.id, openThreads: new Set() };
     bubbleDate = null; activeDate = draft.date; draw();
     const card = root.querySelector('.tc-card.editing');
@@ -567,6 +577,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   // ---------- Eventos ----------
   function wire() {
     inner.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => loadMore(Number(b.dataset.more))));
+    inner.querySelectorAll('[data-publish]').forEach((b) => b.addEventListener('click', () => publishWeek(b.dataset.publish, b)));
     const aw = inner.querySelector('[data-addweek]');
     if (aw) aw.addEventListener('click', async () => {
       try { await ctx.store.saveProgram({ id: P.program.id, weeks: nWeeks + 1 }); nWeeks++; P.program.weeks = nWeeks; draw(); if (P.onChange) P.onChange(); }
@@ -696,6 +707,8 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     wireThreads(card, ctx, (c) => { comments.push(c); draw(); });
 
     card.querySelector('[data-cancel]').addEventListener('click', cancelEdit);
+    const dchk = card.querySelector('[data-draftchk]');
+    if (dchk) dchk.addEventListener('change', () => { d.draft = dchk.checked; editing.dirty = true; card.classList.add('dirty'); });
     card.querySelector('[data-save]').addEventListener('click', save);
     const del = card.querySelector('[data-del]');
     if (del) del.addEventListener('click', async () => {
@@ -731,6 +744,22 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     items[items.length - 1].linked = false;
     editing.dirty = true; draw();
   }
+  // ---------- Publicar semana ----------
+  async function publishWeek(ws, btn) {
+    if (editing && editing.dirty) { toast('Guarda o cancela el entrenamiento que estás editando antes de publicar', 'err'); return; }
+    const list = draftsIn(ws); if (!list.length) return;
+    const we = addDays(ws, 6);
+    const who = firstName(client);
+    const msg = `¿Publicar ${list.length === 1 ? 'el entrenamiento' : `los ${list.length} entrenamientos`} del ${fmtShort(ws)} al ${fmtShort(we)}? ${who} ${list.length === 1 ? 'lo' : 'los'} verá en su app desde ahora.`;
+    if (!await confirmDialog(msg, 'Publicar', false)) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Publicando…'; }
+    try {
+      await ctx.store.publishWorkouts(clientId, ws, we);
+      for (const w of list) w.draft = false;
+      toast('Semana publicada'); draw();
+    } catch (err) { if (btn) { btn.disabled = false; btn.textContent = 'Publicar semana'; } toast(err.message, 'err'); }
+  }
+
   async function save() {
     const d = editing.draft;
     d.items = d.items.filter((it) => (it.name || '').trim() || (it.rx || '').trim());
