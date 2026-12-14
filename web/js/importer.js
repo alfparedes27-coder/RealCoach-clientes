@@ -79,6 +79,29 @@ export function toRows(parsed, clientId, lib) {
   });
 }
 
+// Importa los entrenamientos de un cliente sin duplicar ni pisar lo que ya está:
+//  - lo nuevo (días sin nada en Real Coach) se agrega;
+//  - si TrueCoach ya lo marca hecho o fallado y aquí sigue sin registrar, se marca;
+//  - un día que ya tiene entrenamientos pero cambió en TrueCoach no se toca: queda en la lista para revisar a mano.
+export async function importClientRows(store, clientId, rows, onProgress) {
+  if (!store.importState) { await store.importWorkouts(rows, onProgress); return { added: rows.length, marked: 0, review: [] }; }
+  const have = await store.importState(clientId);
+  const byRef = new Map(have.filter((h) => h.source_ref).map((h) => [h.source_ref, h]));
+  const days = new Set(have.map((h) => h.date));
+  const fresh = rows.filter((r) => !byRef.has(r.source_ref) && !days.has(r.date));
+  const review = [...new Set(rows.filter((r) => !byRef.has(r.source_ref) && days.has(r.date)).map((r) => r.date))].sort();
+  const fill = rows.filter((r) => (r.completed_at || r.missed_at) && byRef.has(r.source_ref)
+    && !byRef.get(r.source_ref).completed_at && !byRef.get(r.source_ref).missed_at);
+  if (fresh.length) await store.importWorkouts(fresh, onProgress);
+  const marked = fill.length ? await store.fillWorkoutStatus(fill.map(({ source_ref, completed_at, missed_at }) => ({ source_ref, completed_at, missed_at }))) : 0;
+  return { added: fresh.length, marked, review };
+}
+
+function summaryHTML(summary) {
+  return `<section class="panel"><h3>Resultado</h3>${summary.map((s) => `<p><b>${esc(s.client)}</b>: ${s.added} nuevos, ${s.marked} marcados como hechos o fallados.${
+    s.review.length ? ` Revisa a mano ${s.review.length === 1 ? 'este día, que cambió' : 'estos días, que cambiaron'} en TrueCoach: ${s.review.map(esc).join(', ')}.` : ''}</p>`).join('')}</section>`;
+}
+
 // Biblioteca: [[nombre, url, "músculo|músculo"], ...] o [{name, url, muscles}]
 function parseExercises(data) {
   const rows = Array.isArray(data) ? data : (data && (data.rows || data.exercises)) || [];
@@ -91,7 +114,7 @@ function parseExercises(data) {
 export async function renderImporter(ctx, view) {
   const state = { files: [], exercises: null, programs: null };
   view.innerHTML = `<div class="page"><a class="back" href="#/">← Clientes</a><h1>Importar desde TrueCoach</h1>
-    <p class="muted">1) Primero la biblioteca de ejercicios (así cada entrenamiento recibe su video). 2) Después los archivos <b>.txt</b> que TrueCoach te mandó por correo con "Export workouts". Puedes repetir una importación: lo que ya entró no se duplica.</p>
+    <p class="muted">1) Primero la biblioteca de ejercicios (así cada entrenamiento recibe su video). 2) Después los archivos <b>.txt</b> que TrueCoach te mandó por correo con "Export workouts". Puedes repetir una importación con una exportación nueva: agrega lo nuevo, marca como hecho lo que TrueCoach ya registró y no duplica ni cambia lo que ya está.</p>
     <section class="panel"><h3>Datos</h3>
       <label class="btn">Elegir archivos .txt / .json<input type="file" id="imp-files" accept=".txt,.json,text/plain,application/json" multiple hidden></label>
       <textarea id="imp-paste" rows="4" placeholder="…o pega aquí el contenido (texto de TrueCoach o la biblioteca en JSON)"></textarea>
@@ -151,6 +174,7 @@ export async function renderImporter(ctx, view) {
   };
 
   async function run() {
+    const summary = [];
     const btn = plan.querySelector('#imp-go'); const prog = plan.querySelector('#imp-prog');
     btn.disabled = true;
     try {
@@ -176,12 +200,14 @@ export async function renderImporter(ctx, view) {
           clientId = c.id;
         }
         const rows = toRows(f, clientId, lib);
-        await ctx.store.importWorkouts(rows, (d, n) => { prog.textContent = `${f.client}: ${d} de ${n}`; });
+        const r = await importClientRows(ctx.store, clientId, rows, (d, n) => { prog.textContent = `${f.client}: ${d} de ${n}`; });
+        summary.push({ client: f.client, ...r });
         state.files.splice(state.files.indexOf(f), 1);
       }
       prog.textContent = '✓ Importación terminada'; toast('Importación terminada');
       ctx.cache.clients = null;
       await refresh();
+      if (summary.length) plan.insertAdjacentHTML('afterbegin', summaryHTML(summary));
     } catch (err) { toast(err.message, 'err'); prog.textContent = 'Se detuvo: ' + err.message; btn.disabled = false; }
   }
 

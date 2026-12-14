@@ -184,6 +184,27 @@ export async function createSupabaseStore(url, key) {
       for (let i = 0; i < fresh.length; i += 300) check(await sb.from('exercises').insert(fresh.slice(i, i + 300)));
       return { added: fresh.length, updated };
     },
+    // Lo que ya hay de un cliente, para que una exportación nueva no duplique ni pise.
+    async importState(clientId) {
+      const out = [];
+      for (let from = 0; ; from += 1000) {
+        const page = check(await sb.from('workouts').select('id, date, source_ref, completed_at, missed_at')
+          .eq('client_id', clientId).order('id').range(from, from + 999));
+        out.push(...page);
+        if (page.length < 1000) return out;
+      }
+    },
+    // Marca como hecho o fallado lo que en Real Coach sigue sin registrar. Nunca cambia algo ya registrado.
+    async fillWorkoutStatus(rows) {
+      let n = 0;
+      for (const r of rows) {
+        const patch = r.completed_at ? { completed_at: r.completed_at } : { missed_at: r.missed_at };
+        const upd = check(await sb.from('workouts').update(patch).eq('source_ref', r.source_ref)
+          .is('completed_at', null).is('missed_at', null).select('id'));
+        n += upd.length;
+      }
+      return n;
+    },
     async importWorkouts(rows, onProgress) {
       let done = 0;
       for (let i = 0; i < rows.length; i += 250) {

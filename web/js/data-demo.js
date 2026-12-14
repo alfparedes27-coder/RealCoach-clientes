@@ -223,6 +223,15 @@ export function createDemoStore() {
       }
       save(); return { added, updated };
     },
+    async importState(clientId) { return clone(db.workouts.filter((w) => w.client_id === clientId).map(({ id, date, source_ref, completed_at, missed_at }) => ({ id, date, source_ref, completed_at, missed_at }))); },
+    async fillWorkoutStatus(rows) {
+      let n = 0;
+      for (const r of rows) {
+        const w = db.workouts.find((x) => x.source_ref === r.source_ref && !x.completed_at && !x.missed_at);
+        if (w) { if (r.completed_at) w.completed_at = r.completed_at; else w.missed_at = r.missed_at; n++; }
+      }
+      save(); return n;
+    },
     async importWorkouts(rows, onProgress) {
       const refs = new Set(db.workouts.map((w) => w.source_ref).filter(Boolean));
       for (const r of rows) if (!refs.has(r.source_ref)) db.workouts.push({ id: uid(), results: {}, client_comment: '', ...r });
