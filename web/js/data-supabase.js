@@ -15,6 +15,10 @@ function friendly(error) {
   if (/already registered|already been registered/i.test(m)) return 'Ya existe un usuario con ese correo.';
   if (/Password should be/i.test(m)) return 'La contraseña debe tener al menos 6 caracteres.';
   if (/Failed to fetch|NetworkError/i.test(m)) return 'Sin conexión a internet. Revisa tu señal e intenta de nuevo.';
+  if (/different from the old password/i.test(m)) return 'La nueva contraseña debe ser distinta de la anterior.';
+  if (/only request this after|security purposes/i.test(m)) return 'Ya pediste un enlace hace muy poco. Espera un minuto y vuelve a intentar.';
+  if (/Auth session missing|session.*(expired|not found)/i.test(m)) return 'El enlace ya no es válido. Pide uno nuevo desde "¿Olvidaste tu contraseña?".';
+  if (/Error sending recovery email|sending.*email/i.test(m)) return 'Supabase no pudo enviar el correo. Intenta más tarde o revisa la configuración de correo en Supabase.';
   return m;
 }
 const check = ({ data, error }) => { if (error) throw new Error(friendly(error)); return data; };
@@ -22,9 +26,26 @@ const check = ({ data, error }) => { if (error) throw new Error(friendly(error))
 export async function createSupabaseStore(url, key) {
   const { createClient } = await import(LIB);
   const sb = createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'realcoach-auth' } });
+  // Al volver desde el enlace del correo, Supabase avisa con PASSWORD_RECOVERY.
+  const recoveryListeners = [];
+  sb.auth.onAuthStateChange((event) => {
+    if (event === 'PASSWORD_RECOVERY') recoveryListeners.forEach((fn) => fn());
+  });
 
   return {
     mode: 'supabase',
+    onRecovery(fn) { recoveryListeners.push(fn); },
+    // Manda el correo con el enlace para crear una contraseña nueva.
+    // El enlace vuelve a esta misma página (sin la parte después de #).
+    async requestPasswordReset(email) {
+      const redirectTo = location.origin + location.pathname;
+      check(await sb.auth.resetPasswordForEmail(email.trim(), { redirectTo }));
+    },
+    // Guarda la contraseña nueva (solo funciona con la sesión que abre el enlace del correo).
+    async updatePassword(password) {
+      check(await sb.auth.updateUser({ password }));
+      return this.getProfile();
+    },
     async getProfile() {
       const { data: { session } } = await sb.auth.getSession();
       if (!session) return null;

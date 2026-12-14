@@ -8,7 +8,17 @@ import { renderPrograms, renderProgram } from './programs.js';
 import { renderClientHome, renderClientHistory, renderClientWorkout, renderClientPhotos } from './client.js';
 
 const app = document.getElementById('app');
-const ctx = { store: null, profile: null, cache: {}, rerender: () => route() };
+// El enlace del correo "recuperar contraseña" vuelve aquí con #…type=recovery,
+// o con #error=… si ya venció. Se lee antes de que Supabase limpie la dirección.
+const startHash = location.hash;
+const startParams = new URLSearchParams(startHash.replace(/^#\/?/, ''));
+const ctx = {
+  store: null, profile: null, cache: {}, rerender: () => route(),
+  recovering: startParams.get('type') === 'recovery',
+  linkError: startParams.get('error_code') === 'otp_expired'
+    ? 'El enlace ya venció o ya se usó. Pide uno nuevo aquí abajo.'
+    : (startParams.get('error_description') || '').replace(/\+/g, ' '),
+};
 const goHome = () => { if (location.hash && location.hash !== '#/') location.hash = '#/'; else route(); };
 
 function parseHash() {
@@ -48,6 +58,7 @@ function shell() {
 }
 
 async function route() {
+  if (ctx.recovering) return renderNewPassword();
   if (!ctx.profile) return renderLogin();
   const view = shell();
   const { parts, params } = parseHash();
@@ -73,7 +84,7 @@ async function route() {
   }
 }
 
-function renderLogin(errorMsg = '') {
+function renderLogin(errorMsg = '', email = '') {
   const demo = ctx.store.mode === 'demo';
   app.innerHTML = `<div class="login">
     <div class="login-card">
@@ -83,12 +94,12 @@ function renderLogin(errorMsg = '') {
           <button class="btn block big" data-demo="maria@demo">Entrar como cliente (María)</button>
           <p class="muted small">Cuando conectes Supabase, aquí aparecerá el inicio de sesión con correo y contraseña.</p></div>`
         : `<form id="login" class="form">
-          <label>Correo<input name="email" type="email" required autocomplete="username" inputmode="email"></label>
+          <label>Correo<input name="email" type="email" required autocomplete="username" inputmode="email" value="${esc(email)}"></label>
           <label>Contraseña<div class="pw"><input name="password" type="password" required autocomplete="current-password">
             <button type="button" class="linkish" id="showpw">Ver</button></div></label>
           ${errorMsg ? `<p class="err-text">${esc(errorMsg)}</p>` : ''}
           <button class="btn block big primary">Entrar</button>
-          <p class="muted small center">¿Olvidaste tu contraseña? Escríbele a tu entrenador.</p>
+          <p class="center"><button type="button" class="linkish" id="forgot">¿Olvidaste tu contraseña?</button></p>
         </form>`}
     </div></div>`;
   app.querySelectorAll('[data-demo]').forEach((b) => b.addEventListener('click', async () => {
@@ -99,13 +110,85 @@ function renderLogin(errorMsg = '') {
     app.querySelector('#showpw').addEventListener('click', (e) => {
       const i = f.password; i.type = i.type === 'password' ? 'text' : 'password'; e.target.textContent = i.type === 'password' ? 'Ver' : 'Ocultar';
     });
+    app.querySelector('#forgot').addEventListener('click', () => renderForgot(f.email.value));
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = f.querySelector('.btn.primary'); btn.disabled = true; btn.textContent = 'Entrando…';
       try { ctx.profile = await ctx.store.signIn(f.email.value, f.password.value); ctx.cache = {}; goHome(); }
-      catch (err) { renderLogin(err.message); }
+      catch (err) { renderLogin(err.message, f.email.value); }
     });
   }
+}
+
+const loginBrand = `<div class="login-brand"><span class="logo big">RC</span><h1>Real Coach</h1></div>`;
+
+// Paso 1: pedir el enlace al correo.
+function renderForgot(email = '', errorMsg = '') {
+  app.innerHTML = `<div class="login"><div class="login-card">${loginBrand}
+    <form id="forgot-form" class="form">
+      <h2>Recuperar contraseña</h2>
+      <p class="muted">Escribe el correo con el que entras. Te llega un enlace para crear una contraseña nueva.</p>
+      <label>Correo<input name="email" type="email" required autocomplete="username" inputmode="email" value="${esc(email)}"></label>
+      ${errorMsg ? `<p class="err-text">${esc(errorMsg)}</p>` : ''}
+      <button class="btn block big primary">Enviarme el enlace</button>
+      <p class="center"><button type="button" class="linkish" id="back">Volver a iniciar sesión</button></p>
+    </form></div></div>`;
+  const f = app.querySelector('#forgot-form');
+  app.querySelector('#back').addEventListener('click', () => renderLogin('', f.email.value));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector('.btn.primary'); btn.disabled = true; btn.textContent = 'Enviando…';
+    try { await ctx.store.requestPasswordReset(f.email.value); renderForgotSent(f.email.value.trim()); }
+    catch (err) { renderForgot(f.email.value, err.message); }
+  });
+}
+
+function renderForgotSent(email) {
+  app.innerHTML = `<div class="login"><div class="login-card">${loginBrand}
+    <div class="form">
+      <h2>Revisa tu correo</h2>
+      <p>Si <b>${esc(email)}</b> tiene cuenta en Real Coach, te acaba de llegar un correo con el enlace
+        para crear tu contraseña nueva. Ábrelo en este mismo teléfono o computadora.</p>
+      <p class="muted small">Si no lo ves en unos minutos, revisa Spam o Promociones.
+        ${ctx.store.mode === 'demo' ? '<br><b>Modo demo:</b> no se envía ningún correo.' : 'Si sigue sin llegar, escríbele a tu entrenador.'}</p>
+      <button class="btn block big" id="back">Volver a iniciar sesión</button>
+    </div></div></div>`;
+  app.querySelector('#back').addEventListener('click', () => renderLogin('', email));
+}
+
+// Paso 2: al volver desde el enlace del correo, crear la contraseña nueva.
+function renderNewPassword(errorMsg = '') {
+  app.innerHTML = `<div class="login"><div class="login-card">${loginBrand}
+    <form id="newpw" class="form">
+      <h2>Crea tu nueva contraseña</h2>
+      <label>Nueva contraseña<div class="pw"><input name="password" type="password" required minlength="6" autocomplete="new-password">
+        <button type="button" class="linkish" id="showpw">Ver</button></div></label>
+      <label>Repítela<input name="password2" type="password" required minlength="6" autocomplete="new-password"></label>
+      <p class="muted small">Mínimo 6 caracteres.</p>
+      ${errorMsg ? `<p class="err-text">${esc(errorMsg)}</p>` : ''}
+      <button class="btn block big primary">Guardar contraseña</button>
+      <p class="center"><button type="button" class="linkish" id="cancel">Cancelar</button></p>
+    </form></div></div>`;
+  const f = app.querySelector('#newpw');
+  app.querySelector('#showpw').addEventListener('click', (e) => {
+    const t = f.password.type === 'password' ? 'text' : 'password';
+    f.password.type = t; f.password2.type = t; e.target.textContent = t === 'password' ? 'Ver' : 'Ocultar';
+  });
+  app.querySelector('#cancel').addEventListener('click', async () => {
+    ctx.recovering = false; await ctx.store.signOut(); ctx.profile = null; ctx.cache = {}; renderLogin();
+  });
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (f.password.value.length < 6) return renderNewPassword('La contraseña debe tener al menos 6 caracteres.');
+    if (f.password.value !== f.password2.value) return renderNewPassword('Las dos contraseñas no coinciden.');
+    const btn = f.querySelector('.btn.primary'); btn.disabled = true; btn.textContent = 'Guardando…';
+    try {
+      ctx.profile = await ctx.store.updatePassword(f.password.value);
+      ctx.recovering = false; ctx.cache = {};
+      toast('Listo, ya tienes tu nueva contraseña');
+      goHome();
+    } catch (err) { renderNewPassword(err.message); }
+  });
 }
 
 async function boot() {
@@ -117,7 +200,11 @@ async function boot() {
     } else {
       ctx.store = createDemoStore();
     }
+    ctx.store.onRecovery(() => { ctx.recovering = true; route(); });
     ctx.profile = await ctx.store.getProfile();
+    // Quita de la dirección lo que trajo el enlace del correo (tokens o error).
+    if (/access_token|error_description|type=recovery/.test(startHash)) history.replaceState(null, '', location.pathname + location.search);
+    if (ctx.linkError && !ctx.recovering && !ctx.profile) return renderForgot('', ctx.linkError);
   } catch (err) {
     console.error(err);
     if (!ctx.store) {

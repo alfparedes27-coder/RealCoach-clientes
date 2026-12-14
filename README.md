@@ -50,6 +50,24 @@ Antes de usarlo la primera vez, ejecuta en Supabase → SQL Editor la parte **VE
 
 Cambiar la contraseña de un cliente: Supabase → Authentication → Users → el usuario → Reset password / Update.
 
+## Recuperar contraseña
+
+En la pantalla de inicio: **¿Olvidaste tu contraseña?** → escribe tu correo → **Enviarme el enlace**. Llega un
+correo de Supabase; al abrir el enlace, la app pide la contraseña nueva dos veces y entras.
+
+Para que el enlace vuelva a la app (una sola vez):
+
+1. Supabase → Authentication → **URL Configuration**.
+2. **Site URL:** la dirección de la app (la que aparece en GitHub → Settings → Pages), por ejemplo
+   `https://TU-USUARIO.github.io/realcoach-clientes/`.
+3. **Redirect URLs → Add URL:** la misma dirección.
+
+Si no se configura, el enlace del correo lleva a `localhost` y no abre la app.
+
+Límites del correo incluido en Supabase (sin SMTP propio): solo envía a los correos que son miembros de tu
+equipo en Supabase (tu propio correo sí funciona) y unos pocos correos por hora. Para que tus clientes
+también puedan recuperar su contraseña, configura un SMTP propio en Authentication → Emails → SMTP Settings.
+
 ## Seguridad
 
 Cada cliente solo puede ver sus propios entrenamientos y solo puede escribir sus resultados y

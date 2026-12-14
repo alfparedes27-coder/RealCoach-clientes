@@ -125,6 +125,9 @@ export function createDemoStore() {
       return clone(p);
     },
     async signOut() { me = null; try { localStorage.removeItem(SESSION); } catch { /* */ } },
+    onRecovery() { /* en demo no llegan correos */ },
+    async requestPasswordReset() { /* en demo no se envía nada */ },
+    async updatePassword() { return me ? clone(me) : null; },
     demoUsers() { return clone(db.profiles); },
     resetDemo() { db = seed(); save(); },
 
