@@ -896,3 +896,15 @@ body.dark .chip.warn { background: var(--amber-bg); color: var(--amber); }
 .guest-foot { margin-top: 1.5rem; }
 .guest-closed { text-align: center; }
 #gcomment { width: 100%; }
+
+/* Reenviar enlace de invitado */
+.acc-cell { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.btn.send-link, body.dark .btn.send-link { background: rgba(var(--accent-rgb), .14); border-color: rgba(var(--accent-rgb), .55); color: var(--accent); padding: .2rem .55rem; font-size: .78rem; display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
+body:not(.dark) .btn.send-link { color: #7a5a00; }
+.btn.send-link:hover, body.dark .btn.send-link:hover { background: rgba(var(--accent-rgb), .25); }
+.crail-tab.send { color: var(--accent); }
+.crail-tab.send[hidden] { display: none; }
+.guest-more { margin-top: .4rem; }
+.guest-more summary { cursor: pointer; font-weight: 600; padding: .4rem 0; }
+.gl-share .share-msg { margin-top: 0; }
+.share-msg { white-space: pre-wrap; overflow-wrap: anywhere; }

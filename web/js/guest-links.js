@@ -75,6 +75,18 @@ function doneStep(m, ctx, client, l, isNew) {
   m.el.querySelector('[data-prog]').addEventListener('click', () => { ctx.cache.clients = null; m.close(); });
 }
 
+// Reenviar el enlace activo en un clic (desde la lista de clientes o su ficha).
+export function quickShareDialog(ctx, client, l) {
+  const m = openModal(`<div class="modal-head"><h2>Enviar enlace · ${esc(first(client.full_name))}</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+    <div class="modal-body">
+      <p class="muted">Enlace activo del ${esc(fmtShort(l.start_date))} al ${esc(fmtShort(l.end_date))}. ${l.opened_count ? `Lo ha abierto ${l.opened_count} ${l.opened_count === 1 ? 'vez' : 'veces'}.` : 'Aún no lo abre.'}
+        Es siempre el mismo enlace: lo que programes en esas fechas le aparece solo.</p>
+      ${shareHTML(client, l)}
+      <div class="modal-foot"><button class="btn ghost" data-manage>Cambiar fechas o desactivar</button><button class="btn primary" data-close>Listo</button></div></div>`);
+  wireShareBox(m.el, client, l);
+  m.el.querySelector('[data-manage]').addEventListener('click', () => { m.close(); guestLinksDialog(ctx, client); });
+}
+
 // "+ Invitado temporal" desde la lista de clientes.
 export function newGuestDialog(ctx) {
   const t = today();
@@ -127,16 +139,19 @@ export async function guestLinksDialog(ctx, client) {
 
   const draw = () => {
     const body = m.el.querySelector('.modal-body');
+    const order = { on: 0, old: 1, off: 2 };
+    const sorted = [...links].sort((a, b) => order[linkState(a).key] - order[linkState(b).key]);
+    const hasActive = sorted.some((x) => linkState(x).key === 'on');
+    const newForm = `<form class="form guest-new" id="nf">${hasActive ? '' : '<h3>Nuevo enlace</h3>'}${rangeFields(t, addDays(t, 6))}
+        <button class="btn primary">Crear enlace</button></form>`;
     body.innerHTML = `
-      <form class="form guest-new" id="nf"><h3>Nuevo enlace</h3>${rangeFields(t, addDays(t, 6))}
-        <button class="btn primary">Crear enlace</button></form>
-      <h3>Enlaces</h3>
-      ${links.length ? links.map((l) => { const st = linkState(l); return `<div class="guest-link ${st.key}" data-id="${esc(l.id)}">
+      ${sorted.length ? sorted.map((l) => { const st = linkState(l); return `<div class="guest-link ${st.key}" data-id="${esc(l.id)}">
         <div class="gl-top"><span class="chip ${st.key === 'on' ? 'ok' : ''}">${st.text}</span>
           <b>${esc(fmtShort(l.start_date))} → ${esc(fmtShort(l.end_date))}</b>
           <span class="muted small">${l.opened_count ? `Abierto ${l.opened_count} ${l.opened_count === 1 ? 'vez' : 'veces'}, la última ${esc(fmtDateTime(l.last_opened_at))}` : 'Aún no lo abre'}</span></div>
-        ${st.key === 'on' ? `<div class="row gap wrap"><button class="btn sm" data-share>Enviar o copiar</button><button class="btn sm ghost" data-off>Desactivar</button></div><div class="gl-share" hidden></div>` : ''}
-      </div>`; }).join('') : '<p class="muted">Todavía no tiene enlaces.</p>'}`;
+        ${st.key === 'on' ? `<div class="gl-share"></div><div class="row gap wrap"><button class="btn sm ghost" data-off>Desactivar</button></div>` : ''}
+      </div>`; }).join('') : '<p class="muted">Todavía no tiene enlaces.</p>'}
+      ${hasActive ? `<details class="guest-more"><summary>Crear otro enlace con otras fechas</summary>${newForm}</details>` : newForm}`;
     const nf = body.querySelector('#nf');
     wireRange(nf);
     nf.addEventListener('submit', async (e) => {
@@ -153,11 +168,8 @@ export async function guestLinksDialog(ctx, client) {
     });
     body.querySelectorAll('.guest-link[data-id]').forEach((row) => {
       const l = links.find((x) => x.id === row.dataset.id);
-      const sh = row.querySelector('[data-share]');
-      if (sh) sh.addEventListener('click', () => {
-        const box = row.querySelector('.gl-share'); box.hidden = !box.hidden;
-        if (!box.hidden && !box.innerHTML) { box.innerHTML = shareHTML(client, l); wireShareBox(box, client, l); }
-      });
+      const box = row.querySelector('.gl-share');
+      if (box) { box.innerHTML = shareHTML(client, l); wireShareBox(box, client, l); }
       const off = row.querySelector('[data-off]');
       if (off) off.addEventListener('click', async () => {
         if (!(await confirmDialog('¿Desactivar este enlace? Quien lo tenga ya no podrá ver los entrenamientos. Los entrenamientos y lo que anotó no se borran.', 'Desactivar'))) return;

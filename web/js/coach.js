@@ -7,7 +7,7 @@ import {
 } from './util.js';
 
 import { renderCalendar, threadHTML, wireThreads, firstName, NOTE_COLORS } from './calendar.js';
-import { newGuestDialog, guestLinksDialog } from './guest-links.js';
+import { newGuestDialog, guestLinksDialog, quickShareDialog } from './guest-links.js';
 
 // =====================================================================
 //  LISTA DE CLIENTES
@@ -23,8 +23,11 @@ export async function renderClients(ctx, view, params = new URLSearchParams()) {
   view.querySelector('#add-guest').addEventListener('click', () => newGuestDialog(ctx));
 
   const t = today();
-  const [clients, ws] = await Promise.all([ctx.store.listClients(), ctx.store.workoutsBetween(addDays(t, -90), addDays(t, 60))]);
+  const [clients, ws, activeLinks] = await Promise.all([ctx.store.listClients(), ctx.store.workoutsBetween(addDays(t, -90), addDays(t, 60)),
+    ctx.store.listActiveGuestLinks ? ctx.store.listActiveGuestLinks().catch(() => []) : []]);
   ctx.cache.clients = clients;
+  const linkOf = new Map(); // enlace de invitado activo más reciente de cada cliente
+  for (const l of activeLinks) if (!linkOf.has(l.client_id)) linkOf.set(l.client_id, l);
   const byClient = new Map();
   for (const w of ws) { if (!byClient.has(w.client_id)) byClient.set(w.client_id, []); byClient.get(w.client_id).push(w); }
   const info = (c) => {
@@ -56,7 +59,7 @@ export async function renderClients(ctx, view, params = new URLSearchParams()) {
         <a class="cname" href="#/cliente/${esc(c.id)}"><span class="avatar sm">${esc((c.full_name || c.email || '?').split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase())}</span>${esc(c.full_name || c.email)}</a>
         <span>${state.tab === 'act' ? dueChip(next) : '<span class="muted small">Archivado</span>'}</span>
         <span class="rates3">${r.map(pct).join('')}</span>
-        <span>${c.has_access === false ? (c.source === 'guest' ? '<span class="chip">Invitado</span>' : '<span class="chip">Sin acceso</span>') : '<span class="chip ok">Con acceso</span>'}</span>
+        <span class="acc-cell">${c.has_access === false ? (c.source === 'guest' ? '<span class="chip">Invitado</span>' : '<span class="chip">Sin acceso</span>') : '<span class="chip ok">Con acceso</span>'}${linkOf.has(c.id) ? `<button class="btn sm send-link" data-send title="Enviar o copiar su enlace de invitado (activo hasta el ${esc(fmtShort(linkOf.get(c.id).end_date))})">${icon('link', 14)} Enviar enlace</button>` : ''}</span>
         <span class="menu-wrap"><button class="icon-btn sm" data-more aria-label="Más opciones">⋯</button>
           <div class="pop-menu" hidden>${c.has_access === false ? '<button data-access>Dar acceso a la app</button>' : ''}<button data-guest>Enlace de invitado</button><button data-edit>Editar datos</button><button data-arch>${c.active === false ? 'Reactivar' : 'Archivar'}</button></div></span>
       </div>`).join('') || '<p class="muted pad">Sin resultados.</p>'}</div>`;
@@ -69,6 +72,8 @@ export async function renderClients(ctx, view, params = new URLSearchParams()) {
       const acc = row.querySelector('[data-access]');
       if (acc) acc.addEventListener('click', () => giveAccessDialog(ctx, c));
       row.querySelector('[data-guest]').addEventListener('click', () => guestLinksDialog(ctx, c));
+      const send = row.querySelector('[data-send]');
+      if (send) send.addEventListener('click', () => quickShareDialog(ctx, c, linkOf.get(c.id)));
       row.querySelector('[data-arch]').addEventListener('click', async () => {
         try { const u = await ctx.store.updateProfile(c.id, { active: c.active === false }); Object.assign(c, u); toast(u.active ? 'Cliente reactivado' : 'Cliente archivado'); draw(); }
         catch (err) { toast(err.message, 'err'); }
@@ -221,6 +226,7 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
         </div>
       </div>
       <button class="crail-tab" id="rail-clients" title="Cambiar de cliente">${icon('users', 19)}<span>Clientes</span></button>
+      <button class="crail-tab send" id="rail-send" title="Enviar enlace por WhatsApp" hidden>${icon('link', 19)}<span>Enviar enlace</span></button>
       <div class="crail-sep"></div>
       ${TABS.map((s) => `<button class="crail-tab ${s.key === tab ? 'on' : ''}" data-tab="${s.key}" title="${s.label}">${icon(s.ic, 19)}<span>${s.label}</span></button>`).join('')}
       <span class="grow"></span>
@@ -300,6 +306,13 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
   });
   view.querySelector('#edit-client').addEventListener('click', () => editClientDialog(ctx, client));
   view.querySelector('#guest-link').addEventListener('click', () => guestLinksDialog(ctx, client));
+  // Si tiene un enlace de invitado activo, botón fijo para reenviarlo en cualquier momento.
+  if (ctx.store.listActiveGuestLinks) ctx.store.listActiveGuestLinks().then((ls) => {
+    const l = ls.find((x) => x.client_id === client.id); const b = view.querySelector('#rail-send');
+    if (!l || !b) return;
+    b.title = `Enviar o copiar su enlace (activo hasta el ${fmtShort(l.end_date)})`; b.hidden = false;
+    b.addEventListener('click', () => quickShareDialog(ctx, client, l));
+  }).catch(() => {});
   const ga = view.querySelector('#give-access');
   if (ga) ga.addEventListener('click', () => giveAccessDialog(ctx, client));
 

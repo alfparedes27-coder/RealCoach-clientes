@@ -155,6 +155,7 @@ export function createDemoStore() {
       const l = { id: uid(), client_id: clientId, token, start_date, end_date, revoked_at: null, opened_count: 0, last_opened_at: null, created_at: new Date().toISOString() };
       db.guestLinks.push(l); save(); return clone(l);
     },
+    async listActiveGuestLinks() { return clone(db.guestLinks.filter((l) => !l.revoked_at && l.end_date >= today())).sort((a, b) => (a.created_at < b.created_at ? 1 : -1)); },
     async updateGuestLink(id, patch) { const l = db.guestLinks.find((x) => x.id === id); Object.assign(l, patch); save(); return clone(l); },
     async revokeGuestLink(id) { return this.updateGuestLink(id, { revoked_at: new Date().toISOString() }); },
 

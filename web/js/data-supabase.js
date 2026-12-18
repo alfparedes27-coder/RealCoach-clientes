@@ -256,6 +256,11 @@ export async function createSupabaseStore(url, key) {
         return check(await sb.from('guest_links').insert({ client_id: clientId, start_date, end_date }).select().single());
       } catch (e) { throw guestSchema(e); }
     },
+    async listActiveGuestLinks() {
+      try {
+        return check(await sb.from('guest_links').select('*').is('revoked_at', null).gte('end_date', new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10)).order('created_at', { ascending: false }));
+      } catch (e) { throw guestSchema(e); }
+    },
     async updateGuestLink(id, patch) { return check(await sb.from('guest_links').update(patch).eq('id', id).select().single()); },
     async revokeGuestLink(id) { return this.updateGuestLink(id, { revoked_at: new Date().toISOString() }); },
 
