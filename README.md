@@ -86,3 +86,20 @@ comentarios; no puede cambiar lo que programaste. El entrenador ve y edita todo.
 
 Supabase → Database → Backups, o desde SQL Editor exporta las tablas `workouts`, `exercises` y
 `profiles` a CSV.
+
+## Conector de Claude (opcional)
+
+`supabase/functions/realcoach-claude` es un conector MCP para que Claude cree
+entrenamientos **en borrador** y clientes invitados cuando se los dictas, sin
+pedirte permiso cada vez. No puede borrar, editar ni publicar: las reglas están
+en la VERSIÓN 10 de `supabase/schema.sql`.
+
+1. Supabase → Edge Functions → Secrets: agrega `REALCOACH_MCP_KEY` con una
+   clave larga al azar (mínimo 32 letras y números).
+2. Claude → Personalizar → Conectores → Agregar conector personalizado:
+   dirección `https://<tu-proyecto>.supabase.co/functions/v1/realcoach-claude/mcp`,
+   sin inicio de sesión, y en Encabezados `x-api-key` con esa clave. Si tu
+   Claude no muestra Encabezados, usa la dirección
+   `.../functions/v1/realcoach-claude/k/<TU_CLAVE>/mcp`.
+3. En el conector, pon las 5 herramientas en "Permitir siempre".
+4. Para cortarlo: borra el secreto o quita el conector.

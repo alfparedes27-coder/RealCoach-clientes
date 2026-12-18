@@ -1034,3 +1034,363 @@ end;
 $$;
 revoke all on function public.give_client_access(uuid, uuid) from public, anon;
 grant execute on function public.give_client_access(uuid, uuid) to authenticated;
+
+-- =====================================================================
+--  VERSIÓN 10 — conector de Claude: solo crea borradores e invitados
+-- =====================================================================
+-- Un conector propio (supabase/functions/realcoach-claude) deja que Claude
+-- arme rutinas que tú le dictas, sin pedirte permiso cada vez. Lo que puede
+-- hacer está limitado AQUÍ, en la base, no en lo que Claude decida:
+--   * Solo AGREGA. No borra, no edita y no publica nada.
+--   * Todo entrenamiento que crea queda en BORRADOR. Tú publicas con
+--     "Publicar semana".
+--   * Fechas desde ayer hasta 8 semanas adelante (hora de Ecuador).
+--   * Hasta 20 entrenamientos por pedido, 30 ejercicios por entrenamiento,
+--     150 entrenamientos y 10 invitados cada 24 horas.
+--   * Invitados: enlace de hasta 31 días.
+--   * El video sale siempre de tu biblioteca, nunca de lo que escriba Claude.
+--   * Cada pedido queda en el historial claude_log, y cada entrenamiento
+--     lleva source_ref 'claude:...' para saber que lo armó Claude.
+-- El conector entra con el rol realcoach_claude, que solo puede ejecutar
+-- estas funciones: no puede leer ni escribir ninguna tabla directamente.
+
+-- Historial (sin clave foránea a profiles, para no frenar give_client_access).
+create table if not exists public.claude_log (
+  id         bigint generated always as identity primary key,
+  at         timestamptz not null default now(),
+  tool       text not null,
+  client_id  uuid,
+  detail     jsonb not null default '{}'::jsonb
+);
+create index if not exists claude_log_at on public.claude_log (at);
+alter table public.claude_log enable row level security;
+drop policy if exists claude_log_read on public.claude_log;
+create policy claude_log_read on public.claude_log for select to authenticated
+  using (public.is_coach());
+revoke all on public.claude_log from anon, authenticated, service_role;
+grant select on public.claude_log to authenticated;
+
+-- Rol del conector: no entra solo (nologin); la función del conector se
+-- conecta como postgres y se cambia a este rol en cada pedido.
+do $$
+begin
+  if not exists (select 1 from pg_roles where rolname = 'realcoach_claude') then
+    create role realcoach_claude nologin;
+  end if;
+end $$;
+grant realcoach_claude to postgres with inherit false, set true;
+grant usage on schema public to realcoach_claude;
+
+-- Fecha de hoy en Ecuador.
+create or replace function public.claude_today()
+returns date
+language sql stable
+set search_path = public
+as $$ select (now() at time zone 'America/Guayaquil')::date $$;
+
+-- Cliente válido para el conector: cliente (no entrenador), activo o invitado.
+create or replace function public.claude_client_ok(p_client uuid)
+returns public.profiles
+language plpgsql stable security definer
+set search_path = public
+as $$
+declare
+  p public.profiles;
+begin
+  select * into p from public.profiles where id = p_client and role = 'client';
+  if p.id is null then
+    raise exception 'Ese cliente no existe.';
+  end if;
+  if not p.active and coalesce(p.source, '') <> 'guest' then
+    raise exception 'Ese cliente está archivado. Actívalo en Real Coach si quieres programarle.';
+  end if;
+  return p;
+end;
+$$;
+
+-- 1) Lista de clientes (solo nombre y estado).
+create or replace function public.claude_clients()
+returns jsonb
+language sql stable security definer
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', p.id,
+           'nombre', p.full_name,
+           'activo', p.active,
+           'invitado', coalesce(p.source, '') = 'guest',
+           'tiene_cuenta', p.has_access,
+           'enlace_hasta', (select max(g.end_date) from public.guest_links g
+                             where g.client_id = p.id and g.revoked_at is null
+                               and g.end_date >= public.claude_today()))
+         order by p.active desc, p.full_name), '[]'::jsonb)
+    from public.profiles p
+   where p.role = 'client';
+$$;
+
+-- 2) Buscar ejercicios en la biblioteca: exacto primero, si no, parecidos.
+create or replace function public.claude_find_exercises(p_names text[])
+returns jsonb
+language plpgsql stable security definer
+set search_path = public
+as $$
+declare
+  n text;
+  out jsonb := '[]'::jsonb;
+  exact jsonb;
+  sim jsonb;
+begin
+  if p_names is null or cardinality(p_names) = 0 then
+    return out;
+  end if;
+  if cardinality(p_names) > 40 then
+    raise exception 'Máximo 40 nombres por búsqueda.';
+  end if;
+  foreach n in array p_names loop
+    n := left(trim(coalesce(n, '')), 200);
+    continue when n = '';
+    select jsonb_build_object('nombre', e.name, 'video', coalesce(e.video_url, '') <> '')
+      into exact
+      from public.exercises e where lower(trim(e.name)) = lower(n) limit 1;
+    select coalesce(jsonb_agg(jsonb_build_object('nombre', s.name, 'video', s.v)), '[]'::jsonb)
+      into sim
+      from (select e.name, coalesce(e.video_url, '') <> '' as v
+              from public.exercises e
+             where exact is null
+               and (e.name ilike '%' || replace(replace(n, '%', ''), '_', '') || '%'
+                    or (select bool_and(e.name ilike '%' || w || '%')
+                          from unnest(string_to_array(lower(n), ' ')) w where length(w) >= 3))
+             order by length(e.name) limit 5) s;
+    out := out || jsonb_build_array(jsonb_build_object('buscado', n, 'exacto', exact, 'parecidos', sim));
+  end loop;
+  return out;
+end;
+$$;
+
+-- 3) Ver lo que un cliente ya tiene en unas fechas (máximo 31 días).
+create or replace function public.claude_week(p_client uuid, p_from date, p_to date)
+returns jsonb
+language plpgsql stable security definer
+set search_path = public
+as $$
+declare
+  p public.profiles;
+begin
+  select * into p from public.profiles where id = p_client and role = 'client';
+  if p.id is null then raise exception 'Ese cliente no existe.'; end if;
+  if p_from is null or p_to is null or p_to < p_from or p_to - p_from > 30 then
+    raise exception 'Rango de fechas inválido (máximo 31 días).';
+  end if;
+  return jsonb_build_object(
+    'cliente', p.full_name,
+    'entrenamientos', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'fecha', w.date, 'posicion', w.position, 'tipo', w.kind,
+               'titulo', w.title, 'borrador', w.draft,
+               'hecho', w.completed_at is not null, 'fallado', w.missed_at is not null,
+               'por_claude', coalesce(w.source_ref, '') like 'claude:%',
+               'ejercicios', (select coalesce(jsonb_agg(jsonb_build_object(
+                                  'nombre', it->>'name', 'prescripcion', it->>'rx',
+                                  'superserie_con_siguiente', coalesce((it->>'linked')::boolean, false))), '[]'::jsonb)
+                                from jsonb_array_elements(w.items) it))
+             order by w.date, w.position)
+        from public.workouts w
+       where w.client_id = p.id and w.date between p_from and p_to), '[]'::jsonb));
+end;
+$$;
+
+-- 4) Crear entrenamientos en BORRADOR. Solo agrega; nunca cambia lo que hay.
+create or replace function public.claude_create_drafts(p_client uuid, p_workouts jsonb)
+returns jsonb
+language plpgsql volatile security definer
+set search_path = public
+as $$
+declare
+  p public.profiles;
+  today date := public.claude_today();
+  w jsonb;
+  it jsonb;
+  d date;
+  k text;
+  items jsonb;
+  item jsonb;
+  nm text;
+  ik text;
+  vid text;
+  pos int;
+  i int;
+  n_items int;
+  new_id uuid;
+  created jsonb := '[]'::jsonb;
+  missing text[] := '{}';
+  recent int;
+begin
+  p := public.claude_client_ok(p_client);
+  if p_workouts is null or jsonb_typeof(p_workouts) <> 'array'
+     or jsonb_array_length(p_workouts) = 0 then
+    raise exception 'Manda al menos un entrenamiento.';
+  end if;
+  if jsonb_array_length(p_workouts) > 20 then
+    raise exception 'Máximo 20 entrenamientos por pedido.';
+  end if;
+  select count(*) into recent from public.workouts
+   where source_ref like 'claude:%' and created_at > now() - interval '24 hours';
+  if recent + jsonb_array_length(p_workouts) > 150 then
+    raise exception 'Límite de 150 entrenamientos creados por Claude en 24 horas.';
+  end if;
+
+  for w in select value from jsonb_array_elements(p_workouts) loop
+    if jsonb_typeof(w) <> 'object' then raise exception 'Formato de entrenamiento inválido.'; end if;
+    begin
+      d := (w->>'date')::date;
+    exception when others then
+      raise exception 'Fecha inválida: %', w->>'date';
+    end;
+    if d is null or d < today - 1 or d > today + 56 then
+      raise exception 'La fecha % está fuera del rango permitido (desde ayer hasta 8 semanas adelante).', d;
+    end if;
+    k := coalesce(nullif(w->>'kind', ''), 'workout');
+    if k not in ('workout', 'rest') then raise exception 'Tipo inválido: %', k; end if;
+    if length(coalesce(w->>'title', '')) > 200
+       or length(coalesce(w->>'notes', '')) > 4000
+       or length(coalesce(w->>'warmup', '')) > 4000
+       or length(coalesce(w->>'cooldown', '')) > 4000 then
+      raise exception 'Texto demasiado largo en el entrenamiento del %.', d;
+    end if;
+
+    items := '[]'::jsonb;
+    if k = 'workout' then
+      if jsonb_typeof(coalesce(w->'items', '[]'::jsonb)) <> 'array' then
+        raise exception 'Los ejercicios del % no tienen el formato correcto.', d;
+      end if;
+      n_items := jsonb_array_length(coalesce(w->'items', '[]'::jsonb));
+      if n_items = 0 then raise exception 'El entrenamiento del % no tiene ejercicios.', d; end if;
+      if n_items > 30 then raise exception 'Máximo 30 ejercicios por entrenamiento (% el %).', n_items, d; end if;
+      i := 0;
+      for it in select value from jsonb_array_elements(w->'items') loop
+        i := i + 1;
+        nm := left(trim(coalesce(it->>'name', '')), 200);
+        if nm = '' then raise exception 'Falta el nombre de un ejercicio el %.', d; end if;
+        ik := coalesce(nullif(it->>'kind', ''), 'exercise');
+        if ik not in ('exercise', 'circuit') then raise exception 'Tipo de ejercicio inválido: %', ik; end if;
+        if length(coalesce(it->>'rx', '')) > 2000 then raise exception 'Prescripción demasiado larga en %.', nm; end if;
+        vid := '';
+        if ik = 'exercise' then
+          select coalesce(e.video_url, '') into vid from public.exercises e
+           where lower(trim(e.name)) = lower(nm) limit 1;
+          if not found then
+            vid := '';
+            if not nm = any(missing) then missing := missing || nm; end if;
+          end if;
+        end if;
+        item := jsonb_build_object(
+          'id', gen_random_uuid()::text,
+          'kind', ik,
+          'name', nm,
+          'video_url', coalesce(vid, ''),
+          'rx', coalesce(it->>'rx', ''),
+          -- linked = superserie con el siguiente; el último nunca va enlazado.
+          'linked', (i < n_items and coalesce((it->>'linked')::boolean, false)));
+        items := items || jsonb_build_array(item);
+      end loop;
+    elsif jsonb_array_length(coalesce(w->'items', '[]'::jsonb)) > 0 then
+      raise exception 'Un día de descanso no lleva ejercicios (%).', d;
+    end if;
+
+    select coalesce(max(position) + 1, 0) into pos
+      from public.workouts where client_id = p.id and date = d;
+
+    insert into public.workouts (client_id, date, position, kind, title, notes, warmup, cooldown,
+                                 items, draft, source_ref)
+    values (p.id, d, pos, k, nullif(trim(coalesce(w->>'title', '')), ''),
+            nullif(w->>'notes', ''), nullif(w->>'warmup', ''), nullif(w->>'cooldown', ''),
+            items, true, 'claude:' || gen_random_uuid()::text)
+    returning id into new_id;
+
+    created := created || jsonb_build_array(jsonb_build_object(
+      'id', new_id, 'fecha', d, 'posicion', pos, 'tipo', k,
+      'titulo', w->>'title', 'ejercicios', jsonb_array_length(items)));
+  end loop;
+
+  insert into public.claude_log (tool, client_id, detail)
+  values ('crear_borradores', p.id, jsonb_build_object(
+    'creados', created, 'no_en_biblioteca', to_jsonb(missing)));
+
+  return jsonb_build_object(
+    'ok', true, 'cliente', p.full_name, 'creados', created,
+    'no_en_biblioteca', to_jsonb(missing),
+    'aviso', 'Quedaron en borrador. El cliente no los ve hasta que publiques la semana en Real Coach.');
+end;
+$$;
+
+-- 5) Crear un invitado (o un enlace para un cliente que ya existe).
+create or replace function public.claude_create_guest(
+  p_name text, p_email text, p_start date, p_end date, p_client uuid default null)
+returns jsonb
+language plpgsql volatile security definer
+set search_path = public
+as $$
+declare
+  today date := public.claude_today();
+  p public.profiles;
+  l public.guest_links;
+  recent int;
+  nm text := left(trim(coalesce(p_name, '')), 120);
+  em text := nullif(lower(trim(coalesce(p_email, ''))), '');
+begin
+  if p_start is null or p_end is null or p_end < p_start then
+    raise exception 'Fechas inválidas.';
+  end if;
+  if p_end - p_start > 30 then
+    raise exception 'Un invitado puede durar como máximo 31 días.';
+  end if;
+  if p_start < today - 1 or p_start > today + 56 then
+    raise exception 'La fecha de inicio debe estar entre ayer y 8 semanas adelante.';
+  end if;
+  select count(*) into recent from public.claude_log
+   where tool = 'crear_invitado' and at > now() - interval '24 hours';
+  if recent >= 10 then
+    raise exception 'Límite de 10 invitados creados por Claude en 24 horas.';
+  end if;
+
+  if p_client is not null then
+    p := public.claude_client_ok(p_client);
+  else
+    if nm = '' then raise exception 'Falta el nombre del invitado.'; end if;
+    if em is not null and em !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+      raise exception 'El correo no parece válido.';
+    end if;
+    insert into public.profiles (full_name, email, role, has_access, active, source)
+    values (nm, em, 'client', false, true, 'guest')
+    returning * into p;
+  end if;
+
+  insert into public.guest_links (client_id, start_date, end_date)
+  values (p.id, p_start, p_end)
+  returning * into l;
+
+  insert into public.claude_log (tool, client_id, detail)
+  values ('crear_invitado', p.id, jsonb_build_object(
+    'nuevo_perfil', p_client is null, 'desde', p_start, 'hasta', p_end));
+
+  return jsonb_build_object(
+    'ok', true, 'cliente_id', p.id, 'nombre', p.full_name,
+    'desde', p_start, 'hasta', p_end, 'token', l.token,
+    'aviso', 'El invitado solo ve entrenamientos publicados. Prográmalo en borrador y publica la semana en Real Coach.');
+end;
+$$;
+
+-- Nadie más que el conector puede llamar estas funciones.
+revoke all on function public.claude_today() from public, anon, authenticated, service_role;
+revoke all on function public.claude_client_ok(uuid) from public, anon, authenticated, service_role;
+revoke all on function public.claude_clients() from public, anon, authenticated, service_role;
+revoke all on function public.claude_find_exercises(text[]) from public, anon, authenticated, service_role;
+revoke all on function public.claude_week(uuid, date, date) from public, anon, authenticated, service_role;
+revoke all on function public.claude_create_drafts(uuid, jsonb) from public, anon, authenticated, service_role;
+revoke all on function public.claude_create_guest(text, text, date, date, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.claude_today() to realcoach_claude;
+grant execute on function public.claude_clients() to realcoach_claude;
+grant execute on function public.claude_find_exercises(text[]) to realcoach_claude;
+grant execute on function public.claude_week(uuid, date, date) to realcoach_claude;
+grant execute on function public.claude_create_drafts(uuid, jsonb) to realcoach_claude;
+grant execute on function public.claude_create_guest(text, text, date, date, uuid) to realcoach_claude;
