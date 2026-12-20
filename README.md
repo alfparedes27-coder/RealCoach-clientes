@@ -59,6 +59,13 @@ desde la ficha del cliente → **Enlace de invitado**. Antes de usarlo la primer
 
 Cambiar la contraseña de un cliente: Supabase → Authentication → Users → el usuario → Reset password / Update.
 
+## Idioma (English / Español)
+
+Botón **EN/ES** arriba a la derecha (y en la pantalla de inicio de sesión y en el enlace de invitado).
+Cada persona elige en su teléfono o computadora. El entrenador entra en inglés si nunca eligió; los clientes,
+en español. Lo que escribes tú o tu cliente (entrenamientos, notas, comentarios) no se traduce, y los
+mensajes de WhatsApp/correo para el cliente salen siempre en español. Textos nuevos en inglés: `web/js/i18n-en.js`.
+
 ## Recuperar contraseña
 
 En la pantalla de inicio: **¿Olvidaste tu contraseña?** → escribe tu correo → **Enviarme el enlace**. Llega un

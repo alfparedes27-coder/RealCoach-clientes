@@ -1,4 +1,5 @@
 // Utilidades compartidas: fechas, videos, etiquetas A1/A2, escape de HTML.
+import { getLang } from './i18n.js';
 
 export const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -19,14 +20,19 @@ const DIAS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 const DIAS_L = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAYS_L = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS_L = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const en = () => getLang() === 'en';
 
-export const fmtShort = (s) => { const d = parseDate(s); return `${DIAS[d.getDay()]} ${d.getDate()} ${MESES[d.getMonth()]}`; };
-export const fmtLong = (s) => { const d = parseDate(s); return `${DIAS_L[d.getDay()]} ${d.getDate()} de ${MESES_L[d.getMonth()]}`; };
+export const fmtShort = (s) => { const d = parseDate(s); return en() ? `${DAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}` : `${DIAS[d.getDay()]} ${d.getDate()} ${MESES[d.getMonth()]}`; };
+export const fmtLong = (s) => { const d = parseDate(s); return en() ? `${DAYS_L[d.getDay()]}, ${MONTHS_L[d.getMonth()]} ${d.getDate()}` : `${DIAS_L[d.getDay()]} ${d.getDate()} de ${MESES_L[d.getMonth()]}`; };
 export const fmtRelative = (s) => {
   const diff = daysBetween(today(), s);
-  if (diff === 0) return 'Hoy';
-  if (diff === 1) return 'Mañana';
-  if (diff === -1) return 'Ayer';
+  if (diff === 0) return en() ? 'Today' : 'Hoy';
+  if (diff === 1) return en() ? 'Tomorrow' : 'Mañana';
+  if (diff === -1) return en() ? 'Yesterday' : 'Ayer';
   return fmtShort(s);
 };
 export const fmtDateTime = (iso) => {
@@ -35,8 +41,8 @@ export const fmtDateTime = (iso) => {
   return `${fmtShort(toDateStr(d))}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 export const dayNum = (s) => parseDate(s).getDate();
-export const dayName = (s) => DIAS[parseDate(s).getDay()];
-export const monthName = (s) => MESES_L[parseDate(s).getMonth()];
+export const dayName = (s) => (en() ? DAYS : DIAS)[parseDate(s).getDay()];
+export const monthName = (s) => (en() ? MONTHS_L : MESES_L)[parseDate(s).getMonth()];
 
 // ---------- Videos (YouTube y Vimeo) ----------
 export function youtubeId(url) {

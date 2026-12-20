@@ -1,9 +1,11 @@
 // Vista del INVITADO: se abre con un enlace temporal, sin usuario ni contraseña.
 // Solo muestra los entrenamientos del enlace; todo lo valida la base de datos.
+import { getLang } from './i18n.js';
 import {
   esc, today, fmtRelative, fmtLong, fmtShort, computeLabels, itemRx, videoHTML, wireVideos,
   exerciseHistory, workoutStatus, toast, MISS_REASONS, openModal,
 } from './util.js';
+const langButton = () => `<button class="lang-btn" data-lang title="${getLang() === 'en' ? 'Cambiar a español' : 'Switch to English'}">${getLang() === 'en' ? 'Español' : 'English'}</button>`;
 
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -68,6 +70,7 @@ export async function renderGuest(app, store, token, workoutId, state) {
     ${next.length ? `<h2 class="sec">${todays.length || past.length ? 'Próximos días' : 'Tus entrenamientos'}</h2>${next.map((w) => card(w, token)).join('')}` : ''}
     ${past.length ? `<h2 class="sec">Días anteriores</h2>${past.map((w) => card(w, token)).join('')}` : ''}
     <p class="muted small center guest-foot">Este enlace funciona hasta el ${esc(fmtLong(data.end_date))}. No lo compartas: es solo para ti.</p>
+    <p class="center">${langButton()}</p>
   </div></main>`;
   wireTheme(app);
 }

@@ -908,3 +908,9 @@ body:not(.dark) .btn.send-link { color: #7a5a00; }
 .guest-more summary { cursor: pointer; font-weight: 600; padding: .4rem 0; }
 .gl-share .share-msg { margin-top: 0; }
 .share-msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Idioma */
+.lang-btn { background: none; border: 1px solid var(--line); color: inherit; border-radius: 8px; padding: .2rem .5rem; font-size: .75rem; font-weight: 700; letter-spacing: .04em; cursor: pointer; opacity: .85; }
+.lang-btn:hover { opacity: 1; border-color: var(--accent); color: var(--accent); }
+.topbar .lang-btn { margin-right: .4rem; }
+.login-lang { display: flex; justify-content: flex-end; margin: -.5rem -.5rem .25rem 0; }

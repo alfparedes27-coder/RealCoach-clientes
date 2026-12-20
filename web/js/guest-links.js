@@ -1,4 +1,5 @@
 // Enlaces de invitado (lado del ENTRENADOR): crear, compartir y desactivar.
+import { inSpanish } from './i18n.js';
 import { esc, today, addDays, fmtShort, fmtLong, fmtDateTime, norm, toast, openModal, confirmDialog } from './util.js';
 
 const linkUrl = (token) => `${location.href.split('#')[0]}#/invitado/${token}`;
@@ -10,14 +11,16 @@ export function linkState(l) {
   return { key: 'on', text: 'Activo' };
 }
 
-export function guestMessage(name, l) {
+// El mensaje va para el cliente: siempre en español, aunque la app esté en inglés.
+export function guestMessage(name, l) { return inSpanish(() => guestMessageEs(name, l)); }
+function guestMessageEs(name, l) {
   const range = l.start_date === l.end_date ? `del ${fmtShort(l.start_date)}` : `del ${fmtShort(l.start_date)} al ${fmtShort(l.end_date)}`;
   return `Hola ${first(name)} 👋 Aquí tienes tus entrenamientos ${range}:\n\n${linkUrl(l.token)}\n\nÁbrelo y listo, no necesitas usuario ni contraseña. Ahí puedes ver los videos y anotar lo que hiciste. El enlace funciona hasta el ${fmtLong(l.end_date)}.`;
 }
 
 function shareHTML(client, l) {
   const msg = guestMessage(client.full_name, l);
-  const subject = `Tus entrenamientos ${l.start_date === l.end_date ? 'del ' + fmtShort(l.start_date) : 'del ' + fmtShort(l.start_date) + ' al ' + fmtShort(l.end_date)}`;
+  const subject = inSpanish(() => `Tus entrenamientos ${l.start_date === l.end_date ? 'del ' + fmtShort(l.start_date) : 'del ' + fmtShort(l.start_date) + ' al ' + fmtShort(l.end_date)}`);
   const mail = `mailto:${encodeURIComponent(client.email || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(msg)}`;
   return `<pre class="share-msg">${esc(msg)}</pre>
     <div class="row gap wrap">

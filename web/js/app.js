@@ -7,6 +7,15 @@ import { renderImporter } from './importer.js';
 import { renderPrograms, renderProgram } from './programs.js';
 import { renderClientHome, renderClientHistory, renderClientWorkout, renderClientPhotos } from './client.js';
 import { guestToken, renderGuest } from './guest.js';
+import { initI18n, getLang, setLang, hasLangChoice } from './i18n.js';
+
+initI18n();
+// Botón de idioma: muestra el idioma al que cambias.
+const langBtn = (cls = '') => `<button class="lang-btn ${cls}" data-lang title="${getLang() === 'en' ? 'Cambiar a español' : 'Switch to English'}">${getLang() === 'en' ? 'ES' : 'EN'}</button>`;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-lang]');
+  if (b) setLang(getLang() === 'en' ? 'es' : 'en');
+});
 
 const app = document.getElementById('app');
 // El enlace del correo "recuperar contraseña" vuelve aquí con #…type=recovery,
@@ -41,6 +50,7 @@ function shell() {
       <nav>${isCoach
         ? link('#/', 'Clientes', '') + link('#/biblioteca', 'Biblioteca', 'biblioteca') + link('#/programas', 'Programas', cur === 'programa' ? 'programa' : 'programas') + link('#/actividad', 'Actividad', 'actividad')
         : ''}</nav>
+      ${langBtn()}
       <button class="theme-btn" id="theme" title="Cambiar entre modo oscuro y claro">${document.body.classList.contains('dark') ? '☀' : '☾'}</button>
       <button class="linkish out" id="logout">Salir</button>
     </header>
@@ -58,9 +68,11 @@ function shell() {
   return app.querySelector('#view');
 }
 
+// El entrenador ve la app en inglés si nunca eligió idioma; los clientes, en español.
 async function route() {
   if (ctx.recovering) return renderNewPassword();
   if (!ctx.profile) return renderLogin();
+  if (ctx.profile.role === 'coach' && !hasLangChoice()) return setLang('en');
   const view = shell();
   const { parts, params } = parseHash();
   try {
@@ -89,6 +101,7 @@ function renderLogin(errorMsg = '', email = '') {
   const demo = ctx.store.mode === 'demo';
   app.innerHTML = `<div class="login">
     <div class="login-card">
+      <div class="login-lang">${langBtn()}</div>
       <div class="login-brand"><span class="logo big">RC</span><h1>Real Coach</h1><p class="muted">Tus entrenamientos, siempre a mano</p></div>
       ${demo ? `<div class="demo-pick"><p><b>Modo demo.</b> Elige cómo quieres probar la app:</p>
           <button class="btn block big primary" data-demo="entrenador@demo">Entrar como entrenador</button>
