@@ -444,6 +444,15 @@ export const EXACT = {
   '¿Desactivar este enlace? Quien lo tenga ya no podrá ver los entrenamientos. Los entrenamientos y lo que anotó no se borran.': "Disable this link? Whoever has it won't be able to see the workouts anymore. The workouts and what they logged aren't deleted.",
   'Enlace desactivado': 'Link disabled',
 
+  'Agregar a la biblioteca': 'Add to library',
+  '+ Video': '+ Video',
+  'Pega aquí el enlace del video (en YouTube: Compartir → Copiar).': 'Paste the video link here (in YouTube: Share → Copy).',
+  '✓ Video encontrado. Tócalo para verlo.': '✓ Video found. Tap it to watch.',
+  'Ese enlace no es de un video de YouTube. Copia la dirección del video desde YouTube (Compartir → Copiar).': "That link isn't a YouTube video. Copy the video's address from YouTube (Share → Copy).",
+  'Tu navegador no dejó leer lo copiado. Pégalo con Ctrl+V o manteniendo presionado.': "Your browser didn't allow reading the clipboard. Paste with Ctrl+V or long-press.",
+  'Revisa el enlace del video: no es de YouTube.': "Check the video link: it isn't from YouTube.",
+  'Series, reps o indicaciones que se ponen solas al usar este ejercicio': 'Sets, reps or cues that fill in automatically when you use this exercise',
+
   // Importar
   '…o pega aquí el contenido (texto de TrueCoach o la biblioteca en JSON)': '…or paste the content here (TrueCoach text or the library as JSON)',
   '← Clientes': '← Clients',
@@ -504,6 +513,8 @@ export const EXACT = {
 };
 
 export const PATTERNS = [
+  [/^\+ Agregar "(.+)" a la biblioteca$/, '+ Add "$1" to library'],
+  [/^Agregar "(.+)" a la biblioteca$/, 'Add "$1" to library'],
   [/^(.+?) ([▲▼])$/, (m, a, arrow) => (EXACT[a] ? `${EXACT[a]} ${arrow}` : m)],
   [/^"Enviar por correo" abre tu app de correo con el mensaje listo( para (.+))?\.$/, (_, x, who) => `"Send by email" opens your email app with the message ready${who ? ` for ${who}` : ''}.`],
   [/^Faltó · (.+)$/, (_, r) => `Missed · ${EXACT[r] || r}`],

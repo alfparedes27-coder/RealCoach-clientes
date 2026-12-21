@@ -9,6 +9,7 @@ import {
   computeLabels, itemRx, parseSets, youtubeSearchUrl, norm, workoutStatus, MISS_REASONS,
   toast, openModal, confirmDialog, openVideoModal, icon, autoGrow,
 } from './util.js';
+import { exerciseDialog } from './exercise-dialog.js';
 
 const CLIP_KEY = 'realcoach-clipboard';
 const PREF_KEY = 'realcoach-cal-prefs';
@@ -246,7 +247,8 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       return `<div class="ed-item ${it.kind}" data-i="${i}">
           <div class="ed-item-top">
             <span class="ed-lbl">${labels[i]})</span>
-            <input class="ed-name" ${it.kind === 'exercise' ? 'list="lib-names"' : ''} value="${esc(it.name)}" placeholder="${it.kind === 'circuit' ? 'Nombre del circuito (ej. Circuito A)' : 'Ejercicio (obligatorio)'}" autocomplete="off">
+            <span class="ac-wrap"><input class="ed-name" value="${esc(it.name)}" placeholder="${it.kind === 'circuit' ? 'Nombre del circuito (ej. Circuito A)' : 'Ejercicio (obligatorio)'}" autocomplete="off"></span>
+            ${it.kind === 'exercise' ? `<button class="tc-ico ac-plus" data-newex title="Agregar a la biblioteca" ${it.name.trim() && !lib.has(norm(it.name)) ? '' : 'hidden'}>+</button>` : ''}
             <button class="tc-ico ${hasVid ? 'has' : ''}" data-vid title="${hasVid ? 'Ver video' : 'Agregar video'}">${icon('play', 14)}</button>
             <button class="tc-ico" data-up title="Subir" ${i === 0 ? 'disabled' : ''}>↑</button>
             <button class="tc-ico" data-down title="Bajar" ${last ? 'disabled' : ''}>↓</button>
@@ -334,7 +336,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       <div class="cal-dayheads" style="grid-template-columns:${cols}">${DAYS.map((d) => `<span>${isProg ? '' : d.toUpperCase()}</span>`).join('')}</div>
       ${weeks.join('')}
       ${isProg ? '<button class="btn add-week" data-addweek>+ Añadir semana</button>' : '<button class="load-more" data-more="1">Cargar semanas siguientes</button>'}
-      <datalist id="lib-names">${[...lib.values()].map((e) => `<option value="${esc(e.name)}">`).join('')}</datalist>`;
+`;
     scroller.scrollTop = keepTop; scroller.scrollLeft = keepLeft;
     drawSelBar();
     wire();
@@ -654,11 +656,17 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       const rx = el.querySelector('.ed-rx');
       const vrow = el.querySelector('.ed-vid');
       const vurl = el.querySelector('.ed-vurl');
-      name.addEventListener('input', () => { it.name = name.value; dirty(); });
+      const plus = el.querySelector('[data-newex]');
+      name.addEventListener('input', () => {
+        it.name = name.value; dirty();
+        if (plus) plus.hidden = !(name.value.trim() && !lib.has(norm(name.value)));
+      });
       name.addEventListener('change', () => {
         const hit = lib.get(norm(name.value));
-        if (hit && it.kind === 'exercise') { it.name = hit.name; if (hit.video_url) it.video_url = hit.video_url; if (!it.rx && hit.notes) it.rx = hit.notes; draw(); focusRx(i); }
+        if (hit && it.kind === 'exercise') useExercise(i, hit);
       });
+      if (it.kind === 'exercise') wireAutocomplete(name, i);
+      if (plus) plus.addEventListener('click', () => newExercise(i, name.value.trim()));
       rx.addEventListener('input', () => {
         it.rx = rx.value; dirty(); autoGrow(rx);
         const s = el.querySelector('.ed-sets');
@@ -666,6 +674,12 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       });
       el.querySelector('[data-vid]').addEventListener('click', () => {
         if (it.video_url && vrow.hidden) { openVideoModal(it.video_url, it.name); return; }
+        // Sin video: se agrega en la biblioteca (queda para la próxima vez) con vista previa.
+        if (it.kind === 'exercise' && it.name.trim()) {
+          const hit = lib.get(norm(it.name));
+          if (hit) { exerciseDialog(ctx, hit, { focus: 'video', onSaved: (saved) => { addToLib(saved); useExercise(i, saved, { keepRx: true }); } }); return; }
+          newExercise(i, it.name.trim()); return;
+        }
         vrow.hidden = !vrow.hidden; if (!vrow.hidden) vurl.focus();
       });
       el.querySelector('[data-vid]').addEventListener('contextmenu', (e) => { e.preventDefault(); vrow.hidden = !vrow.hidden; });
@@ -735,6 +749,68 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   function addItem(kind) {
     editing.draft.items.push({ id: uid(), kind, name: '', video_url: '', rx: '', linked: false }); editing.dirty = true; draw();
     const all = root.querySelectorAll('.tc-card.editing .ed-name'); if (all.length) all[all.length - 1].focus();
+  }
+  // ---------- Ejercicios de la biblioteca en el editor ----------
+  function addToLib(saved) {
+    const k = exercises.findIndex((x) => x.id === saved.id);
+    if (k >= 0) exercises[k] = saved; else exercises.push(saved);
+    for (const [key, v] of lib) if (v.id === saved.id) lib.delete(key);
+    lib.set(norm(saved.name), saved); ctx.cache.exercises = exercises;
+  }
+  function useExercise(i, ex, { keepRx = false } = {}) {
+    const it = editing.draft.items[i]; if (!it) return;
+    it.name = ex.name; it.video_url = ex.video_url || '';
+    if (!keepRx && !it.rx && ex.notes) it.rx = ex.notes;
+    editing.dirty = true; draw(); focusRx(i);
+  }
+  function newExercise(i, name) {
+    const it = editing.draft.items[i];
+    exerciseDialog(ctx, { name, video_url: (it && it.video_url) || '', notes: '' }, {
+      focus: name ? 'video' : undefined,
+      onSaved: (saved) => { addToLib(saved); useExercise(i, saved); },
+    });
+  }
+  // Lista de sugerencias como TrueCoach: ejercicios que coinciden + "Agregar a la biblioteca".
+  function wireAutocomplete(input, i) {
+    const wrap = input.parentElement;
+    let box = null, opts = [], active = -1;
+    const close = () => { if (box) box.remove(); box = null; opts = []; active = -1; };
+    const paint = () => box && box.querySelectorAll('.ac-opt').forEach((b, k) => b.classList.toggle('on', k === active));
+    const open = () => {
+      const q = input.value.trim(); const nq = norm(q);
+      close();
+      if (!nq) return;
+      const all = [...lib.values()];
+      const starts = all.filter((e) => norm(e.name).startsWith(nq));
+      const has = all.filter((e) => !norm(e.name).startsWith(nq) && norm(e.name).includes(nq));
+      const hits = [...starts, ...has].slice(0, 8);
+      const exact = lib.has(nq);
+      opts = hits.map((e) => ({ ex: e }));
+      if (!exact && q.length >= 2) opts.push({ add: q });
+      if (!opts.length) return;
+      box = document.createElement('div'); box.className = 'ac-list';
+      box.innerHTML = opts.map((o) => (o.ex
+        ? `<button type="button" class="ac-opt"><span class="ac-v ${o.ex.video_url ? 'yes' : ''}">${o.ex.video_url ? '▶' : '–'}</span>${esc(o.ex.name)}</button>`
+        : `<button type="button" class="ac-opt ac-new"><span class="ac-v">+</span>Agregar "${esc(o.add)}" a la biblioteca</button>`)).join('');
+      wrap.appendChild(box);
+      box.querySelectorAll('.ac-opt').forEach((b, k) => b.addEventListener('mousedown', (e) => { e.preventDefault(); choose(k); }));
+    };
+    const choose = (k) => {
+      const o = opts[k]; close(); if (!o) return;
+      if (o.ex) useExercise(i, o.ex); else newExercise(i, o.add);
+    };
+    input.addEventListener('input', open);
+    input.addEventListener('focus', () => { if (input.value.trim() && !lib.has(norm(input.value))) open(); });
+    input.addEventListener('blur', () => setTimeout(close, 120));
+    input.addEventListener('keydown', (e) => {
+      if (!box) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault(); e.stopPropagation();
+        active = (active + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length; paint();
+      } else if (e.key === 'Enter' && active >= 0 && !e.ctrlKey && !e.shiftKey) {
+        e.preventDefault(); e.stopPropagation(); choose(active);
+      } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    });
   }
   function focusRx(i) { const el = root.querySelector(`.tc-card.editing .ed-item[data-i="${i}"] .ed-rx`); if (el) el.focus(); }
   function move(a, b) {

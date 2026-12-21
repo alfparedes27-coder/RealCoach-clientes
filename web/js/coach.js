@@ -8,6 +8,7 @@ import {
 
 import { renderCalendar, threadHTML, wireThreads, firstName, NOTE_COLORS } from './calendar.js';
 import { newGuestDialog, guestLinksDialog, quickShareDialog } from './guest-links.js';
+import { exerciseDialog } from './exercise-dialog.js';
 
 // =====================================================================
 //  LISTA DE CLIENTES
@@ -564,41 +565,26 @@ export async function renderLibrary(ctx, view) {
       (rows.map((e) => `<div class="lib-row" data-id="${esc(e.id)}">
         <button class="vid-dot ${e.video_url ? 'yes' : 'no'}" ${e.video_url ? `data-watch="${esc(e.id)}"` : 'disabled'} title="${e.video_url ? 'Ver video' : 'Sin video'}">${e.video_url ? '▶' : '–'}</button>
         <span class="grow lib-name">${esc(e.name)}</span>
-        ${!e.video_url ? `<a class="btn sm ghost" target="_blank" rel="noopener" href="${esc(youtubeSearchUrl(e.name))}">Buscar en YouTube</a>` : ''}
-        <button class="btn sm" data-edit="${esc(e.id)}">Editar</button></div>`).join('') || '<p class="muted">No hay resultados.</p>');
-    listEl.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => exerciseDialog(ctx, exercises.find((x) => x.id === b.dataset.edit))));
+        ${!e.video_url ? `<a class="btn sm ghost" target="_blank" rel="noopener" href="${esc(youtubeSearchUrl(e.name))}">Buscar en YouTube</a>
+          <button class="btn sm" data-addvid="${esc(e.id)}">+ Video</button>` : ''}
+        <button class="btn sm" data-edit="${esc(e.id)}">Editar</button></div>`).join('') || `<p class="muted">No hay resultados.</p>${q.trim() ? `<button class="btn" id="add-q">+ Agregar "${esc(q.trim())}" a la biblioteca</button>` : ''}`);
+    const open = (ex, focus) => exerciseDialog(ctx, ex, { focus, onSaved: upsert, onDeleted: (d) => { const k = exercises.findIndex((x) => x.id === d.id); if (k >= 0) exercises.splice(k, 1); draw(searchEl.value); } });
+    listEl.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => open(exercises.find((x) => x.id === b.dataset.edit))));
+    listEl.querySelectorAll('[data-addvid]').forEach((b) => b.addEventListener('click', () => open(exercises.find((x) => x.id === b.dataset.addvid), 'video')));
+    const addQ = listEl.querySelector('#add-q');
+    if (addQ) addQ.addEventListener('click', () => open({ name: q.trim(), video_url: '', notes: '' }, 'video'));
     listEl.querySelectorAll('[data-watch]').forEach((b) => b.addEventListener('click', () => { const e = exercises.find((x) => x.id === b.dataset.watch); openVideoModal(e.video_url, e.name); }));
   };
+  const searchEl = view.querySelector('#q');
+  // Al guardar, se actualiza la lista aquí mismo (sirve igual en la página y en el panel del cliente).
+  function upsert(saved) {
+    const k = exercises.findIndex((x) => x.id === saved.id);
+    if (k >= 0) exercises[k] = saved; else { exercises.push(saved); exercises.sort((a, b) => a.name.localeCompare(b.name)); }
+    ctx.cache.exercises = exercises; draw(searchEl.value);
+  }
   draw();
-  view.querySelector('#q').addEventListener('input', (e) => draw(e.target.value));
-  view.querySelector('#new-ex').addEventListener('click', () => exerciseDialog(ctx, { name: view.querySelector('#q').value || '', video_url: '', notes: '' }));
-}
-
-function exerciseDialog(ctx, ex) {
-  const m = openModal(`<div class="modal-head"><h2>${ex.id ? 'Editar ejercicio' : 'Nuevo ejercicio'}</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
-    <form class="modal-body form" id="f">
-      <label>Nombre<input name="name" required value="${esc(ex.name)}"></label>
-      <label>Video de YouTube<input name="video_url" value="${esc(ex.video_url || '')}" placeholder="https://www.youtube.com/watch?v=…"></label>
-      <div class="row gap"><a class="btn sm ghost" id="yt" target="_blank" rel="noopener" href="${esc(youtubeSearchUrl(ex.name || ''))}">Buscar en YouTube</a></div>
-      <div id="prev">${videoHTML(ex.video_url, 'Vista previa')}</div>
-      <label>Indicaciones por defecto (opcional)<textarea name="notes" rows="3">${esc(ex.notes || '')}</textarea></label>
-      <div class="modal-foot">${ex.id ? '<button type="button" class="btn ghost danger-text" id="del">Eliminar</button>' : ''}<span class="spacer"></span>
-        <button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar</button></div>
-    </form>`);
-  const f = m.el.querySelector('#f');
-  wireVideos(m.el);
-  f.video_url.addEventListener('change', () => { const p = m.el.querySelector('#prev'); p.innerHTML = videoHTML(f.video_url.value, 'Vista previa'); wireVideos(p); });
-  f.name.addEventListener('input', () => { m.el.querySelector('#yt').href = youtubeSearchUrl(f.name.value); });
-  f.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try { await ctx.store.saveExercise({ ...ex, name: f.name.value.trim(), video_url: f.video_url.value.trim(), notes: f.notes.value }); ctx.cache.exercises = null; m.close(); toast('Guardado'); ctx.rerender(); }
-    catch (err) { toast(err.message, 'err'); }
-  });
-  const del = m.el.querySelector('#del');
-  if (del) del.addEventListener('click', async () => {
-    if (!await confirmDialog(`¿Eliminar "${ex.name}" de la biblioteca? Los entrenamientos ya creados no cambian.`, 'Eliminar')) return;
-    try { await ctx.store.deleteExercise(ex.id); ctx.cache.exercises = null; m.close(); toast('Eliminado'); ctx.rerender(); } catch (err) { toast(err.message, 'err'); }
-  });
+  searchEl.addEventListener('input', (e) => draw(e.target.value));
+  view.querySelector('#new-ex').addEventListener('click', () => exerciseDialog(ctx, { name: searchEl.value || '', video_url: '', notes: '' }, { onSaved: upsert, focus: searchEl.value ? 'video' : undefined }));
 }
 
 // =====================================================================
