@@ -30,8 +30,10 @@ export async function renderClientHome(ctx, view) {
   const mine = await loadMine(ctx);
   const t = today();
   const todays = mine.filter((w) => w.date === t);
-  const next = mine.filter((w) => w.date > t && w.date <= addDays(t, 7));
-  const pending = mine.filter((w) => w.kind !== 'rest' && w.date < t && w.date >= addDays(t, -3) && !w.completed_at && !w.missed_at);
+  // El cliente puede adelantar o recuperar: ve los próximos 7 días y los de la última semana que no registró.
+  const AHEAD = 7, BEHIND = 7;
+  const next = mine.filter((w) => w.date > t && w.date <= addDays(t, AHEAD));
+  const pending = mine.filter((w) => w.kind !== 'rest' && w.date < t && w.date >= addDays(t, -BEHIND) && !w.completed_at && !w.missed_at);
   const first = (ctx.profile.full_name || '').split(' ')[0];
 
   view.innerHTML = `<div class="page client">
