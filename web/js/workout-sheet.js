@@ -2,7 +2,7 @@
 // la tarjeta de cada día y la hoja del entrenamiento (videos, "lo que hiciste", terminar).
 import {
   esc, cap, fmtRelative, fmtLong, fmtShort, computeLabels, itemRx, videoHTML, wireVideos,
-  exerciseHistory, workoutStatus, toast, MISS_REASONS, openModal, modalHead,
+  exerciseHistory, workoutStatus, toast, MISS_REASONS, openModal, modalHead, openVideoModal, icon,
 } from './util.js';
 
 export function bigCard(w, href) {
@@ -80,6 +80,7 @@ export function workoutSheet(root, { w, history, log, miss, back, itemFoot = () 
       ${it.linked ? '<div class="superset-note">Superserie: haz este y el siguiente seguidos</div>' : ''}
       ${rx ? `<div class="presc-big pre">${esc(rx)}</div>` : ''}
       ${videoHTML(it.video_url, 'Ver cómo se hace')}
+      ${(it.videos || []).length ? `<div class="vid-chips">${it.videos.map((v) => `<button type="button" data-vurl="${esc(v.url)}">${icon('video', 14)} <span>${esc(v.name)}</span></button>`).join('')}</div>` : ''}
       <label class="res-label">Lo que hiciste
         <textarea class="res" data-item="${esc(it.id)}" rows="2" placeholder="Ej: 10, 10, 8 con 12 kg">${esc((results[it.id] || {}).text || '')}</textarea></label>
       ${hist.length ? `<details class="hist"><summary>Ver lo que hiciste antes (${hist.length})</summary>
@@ -111,6 +112,7 @@ export function workoutSheet(root, { w, history, log, miss, back, itemFoot = () 
       </div>
     </div>`);
     wireVideos(root);
+    root.querySelectorAll('[data-vurl]').forEach((b) => b.addEventListener('click', () => openVideoModal(b.dataset.vurl, b.textContent.trim())));
     root.querySelectorAll('textarea.res').forEach((ta) => ta.addEventListener('input', () => { results[ta.dataset.item] = { text: ta.value }; autosave(); }));
     const on = (id, fn) => { const b = root.querySelector(id); if (b) b.addEventListener('click', fn); };
     on('#finish', () => persist(true));

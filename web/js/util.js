@@ -129,24 +129,6 @@ export function itemRx(it) {
   return lines.join('\n');
 }
 
-// Lee el número de series del texto: "4 sets x 10", "3 series", "20reps x4sets",
-// "3x10", "x 5 rounds". Devuelve null si no lo encuentra.
-export function parseSets(text) {
-  const t = String(text || '').toLowerCase();
-  if (!t.trim()) return null;
-  const pats = [
-    /(\d+)\s*(?:sets?|series|serie|sers?|rondas?|rounds?|vueltas?)\b/,
-    /x\s*(\d+)\s*(?:sets?|series|rondas?|rounds?|vueltas?)\b/,
-    /^\s*(\d+)\s*[x×]\s*\d+/m,
-    /(\d+)\s*[x×]\s*(?:amrap|max|fallo)/,
-  ];
-  for (const p of pats) {
-    const m = t.match(p);
-    if (m) { const n = Number(m[1]); if (n > 0 && n < 100) return n; }
-  }
-  return null;
-}
-
 export const MISS_REASONS = ['Viaje', 'Enfermedad', 'Trabajo', 'Lesión o dolor', 'Sin motivo'];
 
 // Estado de un entrenamiento para mostrar etiquetas de color.
@@ -242,8 +224,9 @@ export function listenWhile(root, target, type, fn) {
 export function openModal(html, { wide = false, onClose } = {}) {
   const wrap = document.createElement('div');
   wrap.className = 'modal-wrap';
-  wrap.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div>`;
+  wrap.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
   document.body.appendChild(wrap);
+  wrap.firstChild.focus({ preventScroll: true }); // el teclado pasa a la ventana: Esc la cierra a ella y no lo de atrás
   document.body.classList.add('no-scroll');
   const close = () => {
     window.removeEventListener('hashchange', close);
@@ -255,6 +238,7 @@ export function openModal(html, { wide = false, onClose } = {}) {
   let down = false; // solo cierra si el clic empieza y termina fuera de la ventana
   wrap.addEventListener('mousedown', (e) => { down = e.target === wrap; });
   wrap.addEventListener('mouseup', (e) => { if (down && e.target === wrap) close(); down = false; });
+  wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.stopPropagation(); close(); } });
   wrap.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
   return { el: wrap.querySelector('.modal'), close };
 }
@@ -305,6 +289,10 @@ const ICONS = {
   note: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   check: '<path d="M20 6L9 17l-5-5"/>',
+  video: '<path fill="currentColor" d="M22 7.5l-6 3.6v1.8l6 3.6z"/><rect fill="currentColor" x="2" y="6" width="13" height="12" rx="2"/>',
+  videoplus: '<path fill="currentColor" d="M22 7.5l-6 3.6v1.8l6 3.6z"/><path fill="currentColor" fill-rule="evenodd" stroke="none" d="M4 5h9a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H4a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zm3.7 3.5v2.7H5v1.6h2.7v2.7h1.6v-2.7H12v-1.6H9.3V8.5z"/>',
+  history: '<path d="M3 3v5h5"/><path d="M3.3 13A9 9 0 1 0 5.6 5.6L3 8"/><path d="M12 7v5l3.5 2"/>',
+  expand: '<path d="M14 3h7v7M10 21H3v-7M21 3l-7 7M3 21l7-7"/>',
   x: '<path d="M18 6L6 18M6 6l12 12"/>',
   minus: '<path d="M5 12h14"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',

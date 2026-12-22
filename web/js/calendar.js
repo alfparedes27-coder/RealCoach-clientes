@@ -6,7 +6,7 @@
 // "día N" se dibuja como una fecha ficticia que empieza un lunes (2001-01-01).
 import {
   esc, uid, today, toDateStr, addDays, startOfWeek, daysBetween, fmtShort, fmtDateTime, dayNum, monthName,
-  cap, computeLabels, itemRx, parseSets, youtubeSearchUrl, norm, workoutStatus, MISS_REASONS,
+  cap, computeLabels, itemRx, videoInfo, norm, workoutStatus, MISS_REASONS,
   toast, openModal, modalHead, confirmDialog, openVideoModal, icon, autoGrow, listenWhile,
 } from './util.js';
 import { ls } from './ls.js';
@@ -30,7 +30,8 @@ const loadPrefs = () => { try { return { ...PREFS, ...JSON.parse(ls.get(PREF_KEY
 const savePrefs = (p) => ls.set(PREF_KEY, JSON.stringify(p));
 
 function normItem(it) {
-  return { id: it.id || uid(), kind: it.kind || 'exercise', name: it.name || '', video_url: it.video_url || '', rx: itemRx(it), linked: !!it.linked };
+  return { id: it.id || uid(), kind: it.kind || 'exercise', name: it.name || '', video_url: it.video_url || '', rx: itemRx(it), linked: !!it.linked,
+    ...(it.kind === 'circuit' && { videos: it.videos || [] }) };
 }
 const cleanCopy = (w) => ({
   kind: w.kind || 'workout', title: w.title || '', notes: w.notes || '', warmup: w.warmup || '', cooldown: w.cooldown || '',
@@ -121,9 +122,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     for (const e of list) lib.set(norm(e.name), e);
     libReady = true;
   });
-  library.then(() => root.querySelectorAll('.ed-item').forEach((el) => { // si ya estaba editando
-    const plus = el.querySelector('[data-newex]'); if (plus) plus.hidden = !isNewName(el.querySelector('.ed-name').value);
-  })).catch((err) => toast(err.message, 'err'));
+  library.catch((err) => toast(err.message, 'err'));
   const isNewName = (name) => libReady && !!name.trim() && !lib.has(norm(name));
 
   const [[workouts, firstComments], firstNotes] = await Promise.all([
@@ -277,10 +276,13 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     const isRest = d.kind === 'rest';
     const labels = computeLabels(d.items);
     const saved = !editing.isNew;
-    const canStatus = saved && !isRest && d.date <= t;
     const st = statusOf(d);
-    const statusBar = canStatus ? `<div class="ed-status">
-        <span class="muted small">Estado:</span>
+    const ico = (attr, title, name, size, cls = '') => `<button type="button" class="ed-ico ${cls}" ${attr} title="${title}">${icon(name, size)}</button>`;
+    // Comentarios: se abren con su ícono; si ya hay, se ven abiertos.
+    const canTalk = saved && !isProg;
+    const talk = (id) => canTalk && (commentsFor(d.id, id).length > 0 || editing.openThreads.has(id));
+    const talkIcon = (id) => (canTalk && !talk(id) ? ico(`data-cmt="${esc(id || '')}"`, 'Comentar', 'msg', 15) : '');
+    const status = saved && !isRest && d.date <= t ? `<div class="ed-status">
         <button class="seg ${st.key === 'done' ? 'on ok' : ''}" data-st="done">✓ Hecho</button>
         <button class="seg ${st.key === 'missed' ? 'on no' : ''}" data-st="missed">✕ Faltó</button>
         <button class="seg ${st.key === 'unlogged' || st.key === 'today' ? 'on' : ''}" data-st="clear">Sin registrar</button>
@@ -289,46 +291,55 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     const items = d.items.map((it, i) => {
       const last = i === d.items.length - 1;
       const res = (d.results || {})[it.id];
-      const sets = it.kind === 'exercise' ? parseSets(it.rx) : null;
-      const hasVid = !!it.video_url;
-      return `<div class="ed-item ${it.kind}" data-i="${i}">
-          <div class="ed-item-top">
-            <span class="ed-lbl">${labels[i]})</span>
-            <span class="ac-wrap"><input class="ed-name" value="${esc(it.name)}" placeholder="${it.kind === 'circuit' ? 'Nombre del circuito (ej. Circuito A)' : 'Ejercicio (obligatorio)'}" autocomplete="off"></span>
-            ${it.kind === 'exercise' ? `<button class="tc-ico ac-plus" data-newex title="Agregar a la biblioteca" ${isNewName(it.name) ? '' : 'hidden'}>+</button>` : ''}
-            <button class="tc-ico ${hasVid ? 'has' : ''}" data-vid title="${hasVid ? 'Ver video' : 'Agregar video'}">${icon('play', 14)}</button>
-            <button class="tc-ico" data-up title="Subir" ${i === 0 ? 'disabled' : ''}>↑</button>
-            <button class="tc-ico" data-down title="Bajar" ${last ? 'disabled' : ''}>↓</button>
-            <button class="tc-ico" data-rm title="Quitar">✕</button>
+      const circuit = it.kind === 'circuit';
+      const first = !(i && d.items[i - 1].linked);
+      const group = it.linked || !first ? `linked ${first ? 'first' : ''} ${it.linked ? '' : 'last'}` : '';
+      return `<div class="ed-item ${group}" data-i="${i}">
+          <div class="ed-acts">
+            <span class="ed-ico ed-grab" draggable="true" title="Arrastrar para ordenar">${icon('move', 17)}</span>
+            <button type="button" class="ed-ico only-phone" data-up title="Subir" ${i === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" class="ed-ico only-phone" data-down title="Bajar" ${last ? 'disabled' : ''}>↓</button>
+            ${ico('data-rm', 'Quitar', 'trash', 14)}${talkIcon(it.id)}
           </div>
-          <div class="ed-vid" hidden><input class="ed-vurl" value="${esc(it.video_url)}" placeholder="Enlace de YouTube">
-            ${it.name ? `<a class="small" target="_blank" rel="noopener" href="${esc(youtubeSearchUrl(it.name))}">Buscar</a>` : ''}
-            ${hasVid ? '<button class="linkish small" data-watch>Ver</button>' : ''}</div>
-          <textarea class="ed-rx" rows="2" placeholder="${it.kind === 'circuit' ? 'Ejercicios del circuito, rondas, tiempo…' : 'Series, reps, tempo, descanso, indicaciones…'}">${esc(it.rx)}</textarea>
-          ${it.kind === 'exercise' && it.rx.trim() ? `<div class="ed-sets ${sets ? '' : 'warn'}">${sets ? `${sets} series` : 'No detecto el número de series (ej. "4 sets")'}</div>` : ''}
+          <div class="ed-line">
+            <span class="ed-lbl">${labels[i]})</span>
+            <span class="ac-wrap"><input class="ed-name" value="${esc(it.name)}" placeholder="${circuit ? 'Nombre del circuito' : 'Ejercicio (obligatorio)'}" autocomplete="off"></span>
+            ${circuit ? '' : it.video_url ? ico('data-vid', 'Ver video', 'video', 18, 'on') : ico('data-vid', 'Agregar video', 'videoplus', 18)}
+          </div>
+          <div class="ed-line top">
+            <textarea class="ed-rx" rows="1" placeholder="${circuit ? 'Ejercicios del circuito, rondas, tiempo…' : 'Series, reps, tempo, descanso, etc.'}">${esc(it.rx)}</textarea>
+            ${circuit || isProg ? '' : ico('data-past', 'Ver veces anteriores', 'history', 18)}
+          </div>
+          ${circuit ? `<div class="ed-links">
+            <div class="ed-line"><span class="ac-wrap"><input class="ed-link" placeholder="Enlazar videos de demostración" autocomplete="off"></span>${ico('data-linkvid', 'Agregar video', 'videoplus', 18)}</div>
+            ${it.videos.length ? `<div class="ed-tags">${it.videos.map((v, k) => `<span class="ed-tag"><button type="button" data-see="${k}" title="Ver video">${icon('video', 13)} ${esc(v.name)}</button><button type="button" data-unlink="${k}" title="Quitar">${icon('x', 12)}</button></span>`).join('')}</div>` : ''}</div>` : ''}
           ${res && res.text ? `<div class="client-result"><b>${esc(firstName(client))} hizo:</b> ${esc(res.text)}</div>` : ''}
-          ${isProg ? '' : saved && (commentsFor(d.id, it.id).length || editing.openThreads.has(it.id)) ? threadHTML(commentsFor(d.id, it.id), client, d.id, it.id, { compact: true })
-            : saved ? `<button class="linkish small cmt-add" data-cmt="${esc(it.id)}">${icon('msg', 12)} Comentar</button>` : ''}
-        </div>
-        ${!last ? `<button class="ss-toggle ${it.linked ? 'on' : ''}" data-link="${i}">${it.linked ? '− Superset' : '+ Superset'}</button>` : ''}`;
+          ${talk(it.id) ? threadHTML(commentsFor(d.id, it.id), client, d.id, it.id, { compact: true }) : ''}
+          ${last ? '' : `<button type="button" class="ed-ss ${it.linked ? 'on' : ''}" data-link="${i}">${it.linked ? '−' : '+'} <span>Superset</span></button>`}
+        </div>`;
     }).join('');
-    return `<div class="tc-card editing ${isRest ? 'rest' : ''} ${editing.dirty ? 'dirty' : ''}" data-edit>
-      ${statusBar}
-      ${d.client_comment ? `<div class="client-result">💬 ${esc(d.client_comment)}</div>` : ''}
-      <input class="ed-title" value="${esc(d.title || '')}" placeholder="${isRest ? 'Descanso' : 'Nombre (opcional)'}">
-      <textarea class="ed-intro" rows="1" placeholder="${isRest ? 'Instrucciones (opcional)' : 'Introducción o indicaciones generales (opcional)'}">${esc(d.notes || '')}</textarea>
-      ${isRest ? '' : `
-        <textarea class="ed-warm" rows="1" placeholder="Agregar calentamiento">${esc(d.warmup || '')}</textarea>
-        <div class="ed-items">${items || '<p class="muted small center">Agrega el primer ejercicio 👇</p>'}</div>
-        <div class="ed-add"><button class="btn sm" data-add="exercise">+ Ejercicio</button><button class="btn sm ghost" data-add="circuit">+ Circuito</button></div>
-        <textarea class="ed-cool" rows="1" placeholder="Agregar vuelta a la calma">${esc(d.cooldown || '')}</textarea>
-        ${saved && !isProg ? `<div class="ed-sec">Comentarios del entrenamiento</div>${threadHTML(commentsFor(d.id, null), client, d.id, null)}` : ''}`}
+    return `<div class="tc-card editing ${isRest ? 'rest' : ''} ${editing.full ? 'full' : ''}" data-edit>
+      <div class="ed-bar"><b class="ed-day">${isProg ? `Día ${toDay(d.date)}` : esc(cap(fmtShort(d.date)))}</b>
+        ${ico('data-full', editing.full ? 'Reducir' : 'Ampliar', editing.full ? 'x' : 'expand', 16)}
+        ${isProg ? '' : ico('data-daynote', 'Nota del día', 'note', 16)}
+        ${saved ? `<span class="ed-ico ed-move" draggable="true" title="Arrastrar para mover (Ctrl = copiar)">${icon('move', 17)}</span>` : ''}</div>
+      ${status}
+      <div class="ed-head"><input type="checkbox" class="tc-check" ${saved ? `data-sel="${esc(d.id)}" ${sel.has(d.id) ? 'checked' : ''}` : 'disabled'} aria-label="Seleccionar">
+        <input class="ed-title" value="${esc(d.title || '')}" placeholder="${isRest ? 'Descanso' : 'Nombre (opcional)'}"></div>
+      ${isRest || d.notes ? `<textarea class="ed-intro" rows="2" placeholder="${isRest ? 'Instrucciones (opcional)' : 'Introducción'}">${esc(d.notes || '')}</textarea>` : ''}
+      ${isRest ? '' : `<textarea class="ed-warm" rows="2" placeholder="Agregar calentamiento">${esc(d.warmup || '')}</textarea>
+        <div class="ed-items">${items}</div>
+        <div class="ed-add"><button type="button" data-add="exercise">+ <span>Ejercicio</span></button><button type="button" data-add="circuit">+ <span>Circuito</span></button></div>
+        <textarea class="ed-cool" rows="2" placeholder="Agregar vuelta a la calma">${esc(d.cooldown || '')}</textarea>`}
+      ${d.client_comment ? `<div class="ed-talk"><div class="client-result"><b>${esc(firstName(client))}:</b> ${esc(d.client_comment)}</div></div>` : ''}
+      ${!isRest && talk(null) ? `<div class="ed-talk">${threadHTML(commentsFor(d.id, null), client, d.id, null)}</div>` : ''}
       <div class="ed-foot">
-        <button class="btn sm primary" data-save>Guardar</button>
-        <button class="btn sm ghost" data-cancel>Cancelar</button>
+        <button class="btn primary" data-save ${saved && !editing.dirty ? 'disabled' : ''}>Guardar</button>
+        <button class="btn ghost" data-cancel>Cancelar</button>
         ${isProg ? '' : `<label class="ed-draft" title="Un borrador solo lo ves tú. ${esc(firstName(client))} lo verá cuando lo publiques."><input type="checkbox" data-draftchk ${d.draft ? 'checked' : ''}> Borrador</label>`}
         <span class="spacer"></span>
-        ${saved ? `<button class="tc-ico" data-del title="Eliminar">${icon('trash', 16)}</button>` : ''}
+        ${isRest ? '' : talkIcon(null)}
+        ${saved ? ico('data-del', 'Eliminar', 'trash', 16) : ''}
       </div>
     </div>`;
   }
@@ -383,7 +394,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     const y = hold && hold.el.getBoundingClientRect().top;
     // La columna del día que se edita se ensancha en todas las semanas.
     const ei = editing ? daysBetween(startOfWeek(editing.draft.date), editing.draft.date) : -1;
-    inner.style.setProperty('--cols', DAYS.map((_, i) => (i === ei ? 'minmax(320px, 2.4fr)' : 'minmax(0, 1fr)')).join(' '));
+    inner.style.setProperty('--cols', DAYS.map((_, i) => (i === ei ? 'minmax(300px, 2fr)' : 'minmax(0, 1fr)')).join(' '));
     const map = byDate(); const clipboard = clip.get();
     const keep = new Set();
     for (let wk = 0; wk < nWeeks; wk++) {
@@ -694,7 +705,9 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     if (hit('.tc-check, .drag')) return;
     if (shift) { markCard(card.dataset.id, true); return; }
     if (editing && editing.dirty && !await confirmDialog('Tienes cambios sin guardar. ¿Descartarlos?', 'Descartar')) return;
+    const at = [...card.querySelectorAll('.tc-ex')].indexOf(hit('.tc-ex'));
     startEdit(workouts.find((x) => x.id === card.dataset.id));
+    if (at >= 0 && !phone.matches) focusRx(at);
   });
   inner.addEventListener('change', (e) => {
     const c = e.target.closest('.tc-check'); if (!c) return;
@@ -729,10 +742,11 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   const endDrag = () => { const lead = inner.querySelector('.tc-card.lead'); if (lead) collapse(lead, false); dragged = []; };
   const dayOf = (e) => e.target.closest && e.target.closest('.cal-day');
   inner.addEventListener('dragstart', (e) => {
-    const card = e.target.closest && e.target.closest('.tc-card[draggable]'); if (!card) return;
-    e.dataTransfer.setData('text/plain', card.dataset.id); e.dataTransfer.effectAllowed = 'copyMove';
-    dragged = sel.has(card.dataset.id) ? selected() : workouts.filter((w) => w.id === card.dataset.id);
-    if (dragged.length < 2) return;
+    const card = e.target.closest && e.target.closest('.tc-card[draggable], .ed-move'); if (!card) return;
+    const id = card.dataset.id || editing.draft.id;
+    e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'copyMove';
+    dragged = sel.has(id) ? selected() : workouts.filter((w) => w.id === id);
+    if (dragged.length < 2 || !card.dataset.id) return;
     card.dataset.many = tr(`${dragged.length} entrenamientos`);
     const ghost = document.createElement('div'); ghost.className = 'drag-ghost';
     ghost.innerHTML = `<b>${esc(card.querySelector('.tc-title').textContent)}</b>${esc(card.dataset.many)}`;
@@ -740,7 +754,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     setTimeout(() => { ghost.remove(); if (dragged.length) collapse(card, true); }, 0); // Chrome cancela el arrastre si se cambia la tarjeta al empezar
   });
   inner.addEventListener('dragend', endDrag);
-  inner.addEventListener('dragover', (e) => { const day = dayOf(e); if (day) { e.preventDefault(); day.classList.add('drop'); } });
+  inner.addEventListener('dragover', (e) => { const day = dayOf(e); if (day && dragged.length) { e.preventDefault(); day.classList.add('drop'); } });
   inner.addEventListener('dragleave', (e) => { const day = dayOf(e); if (day) day.classList.remove('drop'); });
   inner.addEventListener('drop', async (e) => {
     const day = dayOf(e); if (!day) return;
@@ -763,110 +777,164 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
 
   function wireEditor(card) {
     const d = editing.draft;
-    const dirty = () => { if (!editing.dirty) { editing.dirty = true; card.classList.add('dirty'); } };
+    const saveBtn = card.querySelector('[data-save]');
+    const dirty = () => { editing.dirty = true; saveBtn.disabled = false; };
+    const change = () => { editing.dirty = true; draw(); };
+    const on = (css, fn) => card.querySelectorAll(css).forEach((b) => b.addEventListener('click', () => fn(b)));
     autoGrow(...card.querySelectorAll('textarea'));
-    const bind = (css, key) => { const el = card.querySelector(css); if (el) el.addEventListener('input', () => { d[key] = el.value; dirty(); if (el.tagName === 'TEXTAREA') autoGrow(el); }); };
-    bind('.ed-title', 'title'); bind('.ed-intro', 'notes'); bind('.ed-warm', 'warmup'); bind('.ed-cool', 'cooldown');
+    for (const [css, key] of [['.ed-title', 'title'], ['.ed-intro', 'notes'], ['.ed-warm', 'warmup'], ['.ed-cool', 'cooldown']]) {
+      const el = card.querySelector(css);
+      if (el) el.addEventListener('input', () => { d[key] = el.value; dirty(); if (el.tagName === 'TEXTAREA') autoGrow(el); });
+    }
 
     card.querySelectorAll('.ed-item').forEach((el) => {
       const i = Number(el.dataset.i);
       const it = d.items[i];
+      const act = (css, fn) => { const b = el.querySelector(css); if (b) b.addEventListener('click', fn); };
       const name = el.querySelector('.ed-name');
       const rx = el.querySelector('.ed-rx');
-      const vrow = el.querySelector('.ed-vid');
-      const vurl = el.querySelector('.ed-vurl');
-      const plus = el.querySelector('[data-newex]');
-      name.addEventListener('input', () => {
-        it.name = name.value; dirty();
-        if (plus) plus.hidden = !isNewName(name.value);
-      });
-      name.addEventListener('change', () => {
-        const hit = lib.get(norm(name.value));
-        if (hit && it.kind === 'exercise') useExercise(i, hit);
-      });
-      if (it.kind === 'exercise') wireAutocomplete(name, i);
-      if (plus) plus.addEventListener('click', () => newExercise(i, name.value.trim()));
-      rx.addEventListener('input', () => {
-        it.rx = rx.value; dirty(); autoGrow(rx);
-        const s = el.querySelector('.ed-sets');
-        if (s && it.kind === 'exercise') { const n = parseSets(it.rx); s.className = 'ed-sets' + (n ? '' : ' warn'); s.textContent = n ? `${n} series` : 'No detecto el número de series (ej. "4 sets")'; }
-      });
-      el.querySelector('[data-vid]').addEventListener('click', () => {
-        if (it.video_url && vrow.hidden) { openVideoModal(it.video_url, it.name); return; }
-        // Sin video: se agrega en la biblioteca (queda para la próxima vez) con vista previa.
-        if (it.kind === 'exercise' && it.name.trim()) {
-          const hit = lib.get(norm(it.name));
-          if (hit) { exerciseDialog(ctx, hit, { focus: 'video', onSaved: (saved) => { addToLib(saved); useExercise(i, saved, { keepRx: true }); } }); return; }
-          newExercise(i, it.name.trim()); return;
-        }
-        vrow.hidden = !vrow.hidden; if (!vrow.hidden) vurl.focus();
-      });
-      el.querySelector('[data-vid]').addEventListener('contextmenu', (e) => { e.preventDefault(); vrow.hidden = !vrow.hidden; });
-      vurl.addEventListener('change', () => { it.video_url = vurl.value.trim(); dirty(); draw(); });
-      const watch = el.querySelector('[data-watch]');
-      if (watch) watch.addEventListener('click', () => openVideoModal(it.video_url, it.name));
-      el.querySelector('[data-up]').addEventListener('click', () => move(i, i - 1));
-      el.querySelector('[data-down]').addEventListener('click', () => move(i, i + 1));
-      el.querySelector('[data-rm]').addEventListener('click', () => {
+      name.addEventListener('input', () => { it.name = name.value; dirty(); });
+      rx.addEventListener('input', () => { it.rx = rx.value; dirty(); autoGrow(rx); });
+      act('[data-up]', () => reorder(i, i - 1));
+      act('[data-down]', () => reorder(i, i + 2));
+      act('[data-rm]', () => {
         if (i > 0 && !it.linked) d.items[i - 1].linked = false;
-        d.items.splice(i, 1); editing.dirty = true; draw();
+        d.items.splice(i, 1); change();
+      });
+      act('[data-link]', () => { it.linked = !it.linked; change(); });
+      act('[data-past]', () => pastDialog(it.name.trim()));
+      if (it.kind === 'circuit') {
+        const link = el.querySelector('.ed-link');
+        const add = (v) => {
+          if (!it.videos.some((x) => x.url === v.url)) it.videos.push(v);
+          change(); root.querySelector(`.tc-card.editing .ed-item[data-i="${i}"] .ed-link`).focus();
+        };
+        const create = (text) => exerciseDialog(ctx, { name: videoInfo(text) ? '' : text, video_url: videoInfo(text) ? text : '', notes: '' }, {
+          focus: text && !videoInfo(text) ? 'video' : undefined, onSaved: (ex) => { addToLib(ex); if (ex.video_url) add({ name: ex.name, url: ex.video_url }); },
+        });
+        const pick = (ex) => {
+          if (ex.video_url) add({ name: ex.name, url: ex.video_url });
+          else exerciseDialog(ctx, ex, { focus: 'video', onSaved: (s) => { addToLib(s); if (s.video_url) add({ name: s.name, url: s.video_url }); } });
+        };
+        wireAutocomplete(link, pick, create);
+        act('[data-linkvid]', () => { const hit = lib.get(norm(link.value)); if (hit) pick(hit); else create(link.value.trim()); });
+        el.querySelectorAll('[data-see]').forEach((b) => b.addEventListener('click', () => { const v = it.videos[b.dataset.see]; openVideoModal(v.url, v.name); }));
+        el.querySelectorAll('[data-unlink]').forEach((b) => b.addEventListener('click', () => { it.videos.splice(b.dataset.unlink, 1); change(); }));
+        return;
+      }
+      name.addEventListener('change', () => { const hit = lib.get(norm(name.value)); if (hit) useExercise(i, hit); });
+      wireAutocomplete(name, (ex) => useExercise(i, ex), (text) => newExercise(i, text));
+      // Cámara: con video lo abre; sin video (+) lo agrega a la biblioteca y al ejercicio.
+      act('[data-vid]', () => {
+        if (it.video_url) { openVideoModal(it.video_url, it.name); return; }
+        const hit = lib.get(norm(it.name));
+        if (hit) exerciseDialog(ctx, hit, { focus: 'video', onSaved: (saved) => { addToLib(saved); useExercise(i, saved, { keepRx: true }); } });
+        else newExercise(i, it.name.trim());
       });
     });
-    card.querySelectorAll('[data-link]').forEach((b) => b.addEventListener('click', () => {
-      const it = d.items[Number(b.dataset.link)]; it.linked = !it.linked; editing.dirty = true; draw();
-    }));
-    card.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => addItem(b.dataset.add)));
+    on('[data-add]', (b) => addItem(b.dataset.add));
+    wireSorting(card.querySelector('.ed-items'));
 
-    card.querySelectorAll('[data-st]').forEach((b) => b.addEventListener('click', async () => {
-      const status = b.dataset.st;
+    const setStatus = async (status, reason) => {
       try {
-        const w = await ctx.store.setStatus(d.id, status, status === 'missed' ? (d.missed_reason || null) : null);
+        const w = await ctx.store.setStatus(d.id, status, reason);
         Object.assign(workouts.find((x) => x.id === d.id), w);
         d.completed_at = w.completed_at; d.missed_at = w.missed_at; d.missed_reason = w.missed_reason; draw();
       } catch (err) { toast(err.message, 'err'); }
-    }));
+    };
+    on('[data-st]', (b) => setStatus(b.dataset.st, b.dataset.st === 'missed' ? (d.missed_reason || null) : null));
     const reason = card.querySelector('.ed-reason');
-    if (reason) reason.addEventListener('change', async () => {
-      try {
-        const w = await ctx.store.setStatus(d.id, 'missed', reason.value || null);
-        Object.assign(workouts.find((x) => x.id === d.id), w); d.missed_reason = w.missed_reason; draw();
-      } catch (err) { toast(err.message, 'err'); }
-    });
+    if (reason) reason.addEventListener('change', () => setStatus('missed', reason.value || null));
 
-    card.querySelectorAll('[data-cmt]').forEach((b) => b.addEventListener('click', () => {
-      editing.openThreads.add(b.dataset.cmt); draw();
+    on('[data-cmt]', (b) => {
+      editing.openThreads.add(b.dataset.cmt || null); draw();
       const ta = root.querySelector(`.tc-card.editing .thread[data-item="${b.dataset.cmt}"] textarea`); if (ta) ta.focus();
-    }));
+    });
     wireThreads(card, ctx, (c) => { comments.push(c); draw(); });
 
-    card.querySelector('[data-cancel]').addEventListener('click', cancelEdit);
+    on('[data-full]', () => { editing.full = !editing.full; draw(); });
+    on('[data-daynote]', () => openNote(d.date));
+    on('[data-cancel]', cancelEdit);
+    on('[data-save]', save);
     const dchk = card.querySelector('[data-draftchk]');
-    if (dchk) dchk.addEventListener('change', () => { d.draft = dchk.checked; editing.dirty = true; card.classList.add('dirty'); });
-    card.querySelector('[data-save]').addEventListener('click', save);
-    const del = card.querySelector('[data-del]');
-    if (del) del.addEventListener('click', async () => {
+    if (dchk) dchk.addEventListener('change', () => { d.draft = dchk.checked; dirty(); });
+    on('[data-del]', async () => {
       if (!await confirmDialog('¿Eliminar este entrenamiento? No se puede deshacer.', 'Eliminar')) return;
       try {
         await S.del(d.id);
         workouts.splice(workouts.findIndex((x) => x.id === d.id), 1);
-        editing = null; toast('Eliminado'); draw();
+        sel.delete(d.id); editing = null; toast('Eliminado'); draw();
       } catch (err) { toast(err.message, 'err'); }
     });
     card.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelEdit(); return; }
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.shiftKey) { e.preventDefault(); save(); return; }
-      if (e.key === 's' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); return; }
-      if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); addItem('exercise'); return; }
-      if (e.key === 'Enter' && e.shiftKey && (e.ctrlKey || e.metaKey)) { e.preventDefault(); addItem('circuit'); return; }
-      if ((e.key === 'k' || e.key === 'K') && e.shiftKey && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        const it = e.target.closest('.ed-item'); if (!it) return;
-        const i = Number(it.dataset.i); if (i < d.items.length - 1) { d.items[i].linked = !d.items[i].linked; editing.dirty = true; draw(); }
+      const ctrl = e.ctrlKey || e.metaKey;
+      const stop = () => { e.preventDefault(); e.stopPropagation(); };
+      if (e.key === 'Escape') { stop(); if (editing.full) { editing.full = false; draw(); } else cancelEdit(); }
+      else if ((e.key === 'Enter' && ctrl && !e.shiftKey) || (e.key === 's' && ctrl)) { stop(); save(); }
+      else if (e.key === 'Enter' && e.shiftKey) { stop(); addItem(ctrl ? 'circuit' : 'exercise'); }
+      else if (e.key.toLowerCase() === 'k' && e.shiftKey && ctrl) {
+        stop();
+        const el = e.target.closest('.ed-item'); const i = el ? Number(el.dataset.i) : -1;
+        if (i >= 0 && i < d.items.length - 1) { d.items[i].linked = !d.items[i].linked; change(); }
       }
     });
   }
+
+  // Ordenar ejercicios arrastrando la cruz de cada uno.
+  function reorder(from, to) {
+    const { items } = editing.draft;
+    if (to < 0 || to > items.length || to === from || to === from + 1) return;
+    const [it] = items.splice(from, 1);
+    if (from > 0 && !it.linked) items[from - 1].linked = false; // era el último de su superset
+    const at = to > from ? to - 1 : to;
+    it.linked = at > 0 && at < items.length && items[at - 1].linked; // si cae en medio de un superset, se une
+    items.splice(at, 0, it);
+    items[items.length - 1].linked = false;
+    editing.dirty = true; draw();
+  }
+  function wireSorting(list) {
+    if (!list) return;
+    let from = -1; let to = -1;
+    const clean = () => list.querySelectorAll('.drop-up, .drop-down').forEach((x) => x.classList.remove('drop-up', 'drop-down'));
+    list.addEventListener('dragstart', (e) => {
+      if (!e.target.closest('.ed-grab')) return;
+      const el = e.target.closest('.ed-item'); from = Number(el.dataset.i);
+      e.stopPropagation(); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', '');
+      e.dataTransfer.setDragImage(el, 8, 18);
+    });
+    list.addEventListener('dragover', (e) => {
+      const el = e.target.closest('.ed-item'); if (from < 0) return;
+      e.preventDefault(); e.stopPropagation(); if (!el) return;
+      const r = el.getBoundingClientRect(); const below = e.clientY > r.top + r.height / 2;
+      clean(); el.classList.add(below ? 'drop-down' : 'drop-up'); to = Number(el.dataset.i) + (below ? 1 : 0);
+    });
+    list.addEventListener('drop', (e) => { if (from < 0) return; e.preventDefault(); e.stopPropagation(); clean(); if (to >= 0) reorder(from, to); from = -1; });
+    list.addEventListener('dragend', () => { clean(); from = -1; });
+  }
+
+  // "Veces anteriores": qué se programó y qué anotó en los entrenamientos pasados con ese ejercicio.
+  async function pastDialog(name) {
+    if (!name) { toast('Escribe primero el nombre del ejercicio', 'err'); return; }
+    const m = openModal(`${modalHead('Entrenamientos anteriores', esc(name))}<div class="modal-body past"><p class="muted">Buscando…</p></div>`, { wide: true });
+    const body = m.el.querySelector('.past');
+    try {
+      const list = await ctx.store.listWithExercise(clientId, name, editing ? editing.draft.date : today());
+      body.innerHTML = list.map((w) => {
+        const labels = computeLabels(w.items);
+        const st = workoutStatus(w);
+        return `<section class="past-w"><h3>${esc(w.title || 'Entrenamiento')} <span class="muted">· ${esc(cap(fmtShort(w.date)))} ${w.date.slice(0, 4)}</span> <span class="chip ${st.key}">${st.text}</span></h3>
+          ${w.items.map((it, i) => { const res = (w.results || {})[it.id]; return it.name !== name ? '' : `<div class="past-it"><span class="past-l">${labels[i]}</span><div class="grow"><b>${esc(it.name)}</b>
+            <div class="pre small own-text">${esc(itemRx(it))}</div><div class="past-r">${res && res.text ? `<span class="pre own-text">${esc(res.text)}</span>` : '<i>Sin resultados anotados</i>'}</div></div></div>`; }).join('')}
+          <button class="linkish small" data-go="${esc(w.id)}" data-d="${w.date}">Ver entrenamiento</button></section>`;
+      }).join('') || '<p class="muted">No hay entrenamientos anteriores con este ejercicio.</p>';
+      body.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', async () => {
+        m.close(); await cancelEdit();
+        if (!editing) location.hash = `#/cliente/${clientId}?d=${b.dataset.d}&w=${b.dataset.go}`;
+      }));
+    } catch (err) { m.close(); toast(err.message, 'err'); }
+  }
   function addItem(kind) {
-    editing.draft.items.push({ id: uid(), kind, name: '', video_url: '', rx: '', linked: false }); editing.dirty = true; draw();
+    editing.draft.items.push({ id: uid(), kind, name: '', video_url: '', rx: '', linked: false, ...(kind === 'circuit' && { videos: [] }) }); editing.dirty = true; draw();
     const all = root.querySelectorAll('.tc-card.editing .ed-name'); if (all.length) all[all.length - 1].focus();
   }
   // ---------- Ejercicios de la biblioteca en el editor ----------
@@ -890,7 +958,8 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     });
   }
   // Lista de sugerencias como TrueCoach: ejercicios que coinciden + "Agregar a la biblioteca".
-  function wireAutocomplete(input, i) {
+  // Sugerencias de la biblioteca al escribir: onPick(ejercicio) o, si no existe, onNew(texto).
+  function wireAutocomplete(input, onPick, onNew) {
     let box = null, opts = [], active = -1;
     const close = () => { if (box) box.remove(); box = null; opts = []; active = -1; };
     const open = () => {
@@ -914,7 +983,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     };
     const choose = (k) => {
       const o = opts[k]; close(); if (!o) return;
-      if (o.ex) useExercise(i, o.ex); else newExercise(i, o.add);
+      if (o.ex) onPick(o.ex); else onNew(o.add);
     };
     input.addEventListener('input', open);
     input.addEventListener('focus', () => { if (input.value.trim() && !lib.has(norm(input.value))) open(); });
@@ -931,14 +1000,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
     });
   }
-  function focusRx(i) { const el = root.querySelector(`.tc-card.editing .ed-item[data-i="${i}"] .ed-rx`); if (el) el.focus(); }
-  function move(a, b) {
-    const items = editing.draft.items;
-    if (b < 0 || b >= items.length) return;
-    [items[a], items[b]] = [items[b], items[a]];
-    items[items.length - 1].linked = false;
-    editing.dirty = true; draw();
-  }
+  function focusRx(i) { const el = root.querySelector(`.tc-card.editing .ed-item[data-i="${i}"] .ed-rx`); if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); } }
   // ---------- Publicar semana ----------
   async function publishWeek(ws, btn) {
     if (editing && editing.dirty) { toast('Guarda o cancela el entrenamiento que estás editando antes de publicar', 'err'); return; }
@@ -957,7 +1019,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
 
   async function save() {
     // Sin las filas vacías. La edición en pantalla no se toca hasta que se haya guardado.
-    const items = editing.draft.items.filter((it) => it.name.trim() || it.rx.trim()).map((it) => ({ ...it }));
+    const items = editing.draft.items.filter((it) => it.name.trim() || it.rx.trim() || (it.videos || []).length).map((it) => ({ ...it }));
     if (items.length) items[items.length - 1].linked = false;
     const d = { ...editing.draft, items };
     if (d.kind !== 'rest' && items.some((it) => it.kind === 'exercise' && !it.name.trim())) { toast('A un ejercicio le falta el nombre', 'err'); return; }

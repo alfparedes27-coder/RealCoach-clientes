@@ -53,7 +53,7 @@ const ATTRS = ['title', 'placeholder', 'aria-label', 'alt'];
 const NEVER = '.share-msg, script, style'; // ni el texto ni los títulos
 // Contenido escrito por personas: el texto no se traduce, los títulos de sus botones sí.
 const CONTENT = new Set(('cmt-body note-body tc-title tc-ex-name tc-rx tc-intro tc-warm tc-cool tc-result tc-ccomment '
-  + 'act-comment lib-name prog-name prog-desc big-title presc-big res cname crail-name rail-list tag ed-lbl').split(' '));
+  + 'act-comment lib-name prog-name prog-desc big-title presc-big res cname crail-name rail-list tag ed-lbl ed-tag vid-chips own-text').split(' '));
 const isContent = (el) => { if (el.tagName === 'TEXTAREA') return true; for (const c of el.classList) if (CONTENT.has(c)) return true; return false; };
 
 function doText(node) {

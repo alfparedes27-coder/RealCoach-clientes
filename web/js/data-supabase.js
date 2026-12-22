@@ -168,6 +168,11 @@ export function createSupabaseStore(url, key) {
       return check(await sb.from('workouts').insert(data).select().single());
     },
     async saveWorkouts(list) { return check(await sb.from('workouts').insert(list.map((w) => row(WORKOUT, w))).select()); },
+    // Entrenamientos anteriores del cliente con ese ejercicio, del más reciente al más viejo.
+    async listWithExercise(clientId, name, before) {
+      return check(await sb.from('workouts').select('*').eq('client_id', clientId).lt('date', before)
+        .contains('items', JSON.stringify([{ name }])).order('date', { ascending: false }).limit(20));
+    },
     // Cambia solo la fecha y el orden, todos juntos en un envío: o se mueven todos o ninguno.
     async moveWorkouts(list) { return moveRows('workouts', list); },
     async deleteWorkout(id) { check(await sb.from('workouts').delete().eq('id', id)); },

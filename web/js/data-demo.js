@@ -181,6 +181,9 @@ export function createDemoStore() {
       db.workouts.push(nw); save(); return clone(nw);
     },
     async saveWorkouts(list) { const out = []; for (const w of list) out.push(await this.saveWorkout(w)); return out; },
+    async listWithExercise(clientId, name, before) {
+      return clone(db.workouts.filter((w) => w.client_id === clientId && w.date < before && (w.items || []).some((it) => it.name === name)).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 20));
+    },
     async moveWorkouts(list) { return this.saveWorkouts(list); },
     async deleteWorkout(id) { db.workouts = db.workouts.filter((x) => x.id !== id); db.comments = db.comments.filter((c) => c.workout_id !== id); save(); },
     async logWorkout(id, results, comment, completed) {
