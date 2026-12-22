@@ -73,6 +73,11 @@ export function createSupabaseStore(url, key) {
   sb.auth.onAuthStateChange((event) => {
     if (event === 'PASSWORD_RECOVERY') recoveryListeners.forEach((fn) => fn());
   });
+  // Un solo envío para todas las filas; de cada una solo cambia lo que viene en la lista.
+  const moveRows = async (table, list) => {
+    const updated_at = new Date().toISOString();
+    return check(await sb.from(table).upsert(list.map((w) => ({ ...w, updated_at })), { onConflict: 'id', defaultToNull: false }).select());
+  };
 
   return {
     mode: 'supabase',
@@ -163,6 +168,8 @@ export function createSupabaseStore(url, key) {
       return check(await sb.from('workouts').insert(data).select().single());
     },
     async saveWorkouts(list) { return check(await sb.from('workouts').insert(list.map((w) => row(WORKOUT, w))).select()); },
+    // Cambia solo la fecha y el orden, todos juntos en un envío: o se mueven todos o ninguno.
+    async moveWorkouts(list) { return moveRows('workouts', list); },
     async deleteWorkout(id) { check(await sb.from('workouts').delete().eq('id', id)); },
     async logWorkout(id, results, comment, completed) {
       return check(await sb.rpc('log_workout', { p_workout_id: id, p_results: results, p_comment: comment, p_completed: completed }));
@@ -318,6 +325,7 @@ export function createSupabaseStore(url, key) {
       for (let i = 0; i < rows.length; i += 200) out.push(...check(await sb.from('program_workouts').insert(rows.slice(i, i + 200)).select()));
       return out;
     },
+    async moveProgramWorkouts(list) { return moveRows('program_workouts', list); },
     async deleteProgramWorkout(id) { check(await sb.from('program_workouts').delete().eq('id', id)); },
     // "Sincronizar cambios": aplica la plantilla a lo que el cliente aún no hizo.
     async syncProgramWorkout(pw, deleted = false) {

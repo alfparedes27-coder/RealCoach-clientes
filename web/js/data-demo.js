@@ -181,6 +181,7 @@ export function createDemoStore() {
       db.workouts.push(nw); save(); return clone(nw);
     },
     async saveWorkouts(list) { const out = []; for (const w of list) out.push(await this.saveWorkout(w)); return out; },
+    async moveWorkouts(list) { return this.saveWorkouts(list); },
     async deleteWorkout(id) { db.workouts = db.workouts.filter((x) => x.id !== id); db.comments = db.comments.filter((c) => c.workout_id !== id); save(); },
     async logWorkout(id, results, comment, completed) {
       const w = db.workouts.find((x) => x.id === id);
@@ -302,6 +303,7 @@ export function createDemoStore() {
       const nw = { kind: 'workout', notes: '', items: [], ...w, id: uid() }; db.pworkouts.push(nw); save(); return clone(nw);
     },
     async saveProgramWorkouts(list) { const out = []; for (const w of list) out.push(await this.saveProgramWorkout(w)); return out; },
+    async moveProgramWorkouts(list) { return this.saveProgramWorkouts(list); },
     async deleteProgramWorkout(id) { db.pworkouts = db.pworkouts.filter((x) => x.id !== id); save(); },
     async syncProgramWorkout(pw, deleted = false) {
       const t = today();

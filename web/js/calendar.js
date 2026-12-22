@@ -10,6 +10,7 @@ import {
   toast, openModal, modalHead, confirmDialog, openVideoModal, icon, autoGrow, listenWhile,
 } from './util.js';
 import { ls } from './ls.js';
+import { tr } from './i18n.js';
 import { exerciseDialog } from './exercise-dialog.js';
 
 const CLIP_KEY = 'realcoach-clipboard';
@@ -92,7 +93,7 @@ export function wireThreads(root, ctx, onAdded) {
 
 const SHORTCUTS = [
   ['Calendario', [['Nuevo / editar entrenamiento', 'Enter'], ['Elegir día activo', 'clic en el número del día'], ['Seleccionar semana', 'Ctrl + A'],
-    ['Seleccionar entrenamiento', 'casilla'], ['Quitar selección', 'Ctrl + D'], ['Nuevo entrenamiento', 'Ctrl + N'], ['Día de descanso', 'Ctrl + R'],
+    ['Seleccionar entrenamiento', 'casilla'], ['Seleccionar varios seguidos', 'Shift + clic'], ['Mover lo seleccionado', 'arrastrar'], ['Quitar selección', 'Ctrl + D'], ['Nuevo entrenamiento', 'Ctrl + N'], ['Día de descanso', 'Ctrl + R'],
     ['Cortar', 'Ctrl + X'], ['Copiar', 'Ctrl + C'], ['Pegar en el día activo', 'Ctrl + V'], ['Nota del día', 'Ctrl + B']]],
   ['Entrenamiento', [['Guardar', 'Ctrl + Enter'], ['Cerrar', 'Esc'], ['Nuevo ejercicio', 'Shift + Enter'], ['Nuevo circuito', 'Ctrl + Shift + Enter'], ['Superset', 'Ctrl + Shift + K']]],
 ];
@@ -153,6 +154,9 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     async saveMany(list) {
       return (await ctx.store.saveProgramWorkouts(list.map(({ date, ...r }) => ({ ...r, program_id: P.program.id, day: toDay(date) })))).map(fromProg);
     },
+    async move(list) {
+      return (await ctx.store.moveProgramWorkouts(list.map(({ date, ...r }) => ({ ...r, program_id: P.program.id, day: toDay(date) })))).map(fromProg);
+    },
     async del(id) {
       if (P.program.sync_enabled) await ctx.store.syncProgramWorkout({ id }, true);
       await ctx.store.deleteProgramWorkout(id);
@@ -160,6 +164,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   } : {
     save: (w) => ctx.store.saveWorkout(w),
     saveMany: (l) => ctx.store.saveWorkouts(l),
+    move: (l) => ctx.store.moveWorkouts(l.map((w) => ({ ...w, client_id: clientId }))),
     del: (id) => ctx.store.deleteWorkout(id),
   };
 
@@ -519,17 +524,34 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     toast(cut ? 'Cortado: elige un día y pega (Ctrl + V o la burbuja)' : 'Copiado: elige un día y pega (Ctrl + V o la burbuja)');
     sel.clear(); draw();
   }
+  // Cambia de día sin tocar lo demás: resultados, comentarios y programa siguen con cada entrenamiento.
+  async function moveTo(list) { // [{ id, date }] en el orden en que deben quedar
+    if (isProg && list.some((w) => w.date < start || w.date > end())) throw new Error('Una parte queda fuera del programa. Añade una semana o elige otro día.');
+    const ids = new Set(list.map((w) => w.id));
+    const m = byDate(); const next = {};
+    const place = (date) => {
+      if (!(date in next)) next[date] = date < start || date > end() ? 50 : Math.max(-1, ...(m[date] || []).filter((w) => !ids.has(w.id)).map((w) => w.position || 0)) + 1;
+      return next[date]++;
+    };
+    const saved = await S.move(list.map(({ id, date }) => ({ id, date, position: place(date) })));
+    for (let i = workouts.length - 1; i >= 0; i--) if (ids.has(workouts[i].id)) workouts.splice(i, 1);
+    workouts.push(...saved.filter((w) => w.date >= start && w.date <= end()));
+    const open = editing && saved.find((w) => w.id === editing.draft.id);
+    if (open) Object.assign(editing.draft, { date: open.date, position: open.position });
+    if (saved.length > 1) toast(`${saved.length} entrenamientos movidos`);
+  }
   async function pasteOn(date) {
     const cp = clip.get(); if (!cp || !cp.data || !cp.data.length) { toast('No hay nada copiado', 'err'); return; }
     try {
+      if (cp.cut && cp.cut.owner === (isProg ? 'p:' + P.program.id : 'c:' + clientId)) {
+        await moveTo(cp.cut.ids.map((id, i) => ({ id, date: addDays(date, cp.data[i].offset || 0) })));
+        clip.clear(); bubbleDate = null; draw(); return;
+      }
       const m = byDate();
       const rows = cp.data.map(({ offset, ...w }) => { const d = addDays(date, offset || 0); return { ...w, client_id: clientId, date: d, position: (m[d] || []).length + (w.position || 0) }; });
       const saved = await S.saveMany(rows);
       workouts.push(...saved.filter((w) => w.date >= start && w.date <= end()));
-      if (cp.cut && cp.cut.owner === (isProg ? 'p:' + P.program.id : 'c:' + clientId)) {
-        for (const id of cp.cut.ids) { await S.del(id); const i = workouts.findIndex((x) => x.id === id); if (i >= 0) workouts.splice(i, 1); }
-        clip.clear();
-      } else if (cp.cut) {
+      if (cp.cut) {
         // Cortado en otro cliente o programa: se borra allá también.
         for (const id of cp.cut.ids) { try { if (cp.cut.owner.startsWith('p:')) await ctx.store.deleteProgramWorkout(id); else await ctx.store.deleteWorkout(id); } catch { /* ya no existe */ } }
         clip.clear();
@@ -666,41 +688,76 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     }
     const card = hit('.tc-card:not(.editing)');
     if (!card) return;
+    shift = e.shiftKey;
     b = hit('[data-copy]');
     if (b) { sel.clear(); sel.add(b.dataset.copy); copySel(false); return; }
     if (hit('.tc-check, .drag')) return;
+    if (shift) { markCard(card.dataset.id, true); return; }
     if (editing && editing.dirty && !await confirmDialog('Tienes cambios sin guardar. ¿Descartarlos?', 'Descartar')) return;
     startEdit(workouts.find((x) => x.id === card.dataset.id));
   });
   inner.addEventListener('change', (e) => {
     const c = e.target.closest('.tc-check'); if (!c) return;
-    if (c.checked) sel.add(c.dataset.sel); else sel.delete(c.dataset.sel);
-    c.closest('.tc-card').classList.toggle('selected', c.checked); touched(c); drawSelBar();
+    markCard(c.dataset.sel, c.checked);
   });
+  // Con Shift se marca (o desmarca) todo lo que hay entre la última casilla que tocaste y esta.
+  let shift = false; let lastMark = null;
+  function markCard(id, on) {
+    const boxes = [...inner.querySelectorAll('.tc-check')];
+    const at = (x) => boxes.findIndex((b) => b.dataset.sel === x);
+    const to = at(id); const from = shift && sel.size && at(lastMark) >= 0 ? at(lastMark) : to;
+    for (const b of boxes.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+      if (on) sel.add(b.dataset.sel); else sel.delete(b.dataset.sel);
+      b.checked = on; b.closest('.tc-card').classList.toggle('selected', on); touched(b);
+    }
+    lastMark = id; shift = false; drawSelBar();
+  }
+  inner.addEventListener('mousedown', (e) => { if (e.shiftKey && e.target.closest('.tc-card:not(.editing)')) e.preventDefault(); }); // que Shift no pinte el texto
   selBar.addEventListener('click', (e) => {
     if (e.target.closest('[data-sclear]')) { sel.clear(); draw(); return; }
     const b = e.target.closest('[data-sact]'); if (b) selAction(b.dataset.sact);
   });
 
-  // Arrastrar y soltar (Ctrl/Alt = copiar)
+  // Arrastrar y soltar (Ctrl/Alt = copiar). Si arrastras uno de los seleccionados, van todos
+  // y cada uno conserva la distancia en días con los demás, hacia adelante o hacia atrás.
+  let dragged = [];
+  const collapse = (card, on) => { // mientras se arrastran varios se ven solo sus títulos, sin que se corra la pantalla
+    const y = card.getBoundingClientRect().top;
+    inner.classList.toggle('moving', on); card.classList.toggle('lead', on);
+    if (card.isConnected) scrollEl().scrollTop += card.getBoundingClientRect().top - y;
+  };
+  const endDrag = () => { const lead = inner.querySelector('.tc-card.lead'); if (lead) collapse(lead, false); dragged = []; };
   const dayOf = (e) => e.target.closest && e.target.closest('.cal-day');
   inner.addEventListener('dragstart', (e) => {
     const card = e.target.closest && e.target.closest('.tc-card[draggable]'); if (!card) return;
     e.dataTransfer.setData('text/plain', card.dataset.id); e.dataTransfer.effectAllowed = 'copyMove';
+    dragged = sel.has(card.dataset.id) ? selected() : workouts.filter((w) => w.id === card.dataset.id);
+    if (dragged.length < 2) return;
+    card.dataset.many = tr(`${dragged.length} entrenamientos`);
+    const ghost = document.createElement('div'); ghost.className = 'drag-ghost';
+    ghost.innerHTML = `<b>${esc(card.querySelector('.tc-title').textContent)}</b>${esc(card.dataset.many)}`;
+    document.body.append(ghost); e.dataTransfer.setDragImage(ghost, 20, 16);
+    setTimeout(() => { ghost.remove(); if (dragged.length) collapse(card, true); }, 0); // Chrome cancela el arrastre si se cambia la tarjeta al empezar
   });
+  inner.addEventListener('dragend', endDrag);
   inner.addEventListener('dragover', (e) => { const day = dayOf(e); if (day) { e.preventDefault(); day.classList.add('drop'); } });
   inner.addEventListener('dragleave', (e) => { const day = dayOf(e); if (day) day.classList.remove('drop'); });
   inner.addEventListener('drop', async (e) => {
     const day = dayOf(e); if (!day) return;
     e.preventDefault(); day.classList.remove('drop');
     const w = workouts.find((x) => x.id === e.dataTransfer.getData('text/plain'));
-    if (!w) return;
-    const { date } = day.dataset;
-    const position = (byDate()[date] || []).length;
+    const list = dragged; endDrag();
+    if (!w || !list.length) return;
+    const by = daysBetween(w.date, day.dataset.date);
+    const copy = e.ctrlKey || e.altKey || e.metaKey;
+    if (!by && !copy) return;
     try {
-      if (e.ctrlKey || e.altKey || e.metaKey) workouts.push(await S.save({ ...cleanCopy(w), client_id: clientId, date, position }));
-      else if (w.date !== date) Object.assign(w, await S.save({ ...w, date, position }));
-      draw();
+      if (copy) {
+        const m = byDate();
+        const rows = list.map((x) => { const d = addDays(x.date, by); return { ...cleanCopy(x), client_id: clientId, date: d, position: (m[d] || []).length + (x.position || 0) }; });
+        workouts.push(...(await S.saveMany(rows)).filter((x) => x.date >= start && x.date <= end()));
+      } else await moveTo(list.map((x) => ({ id: x.id, date: addDays(x.date, by) })));
+      sel.clear(); draw();
     } catch (err) { toast(err.message, 'err'); }
   });
 

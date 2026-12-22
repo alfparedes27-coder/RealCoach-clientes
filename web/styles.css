@@ -585,6 +585,12 @@ kbd { background: #f1f2ee; border: 1px solid var(--line); border-bottom-width: 2
 .load-more { display: block; width: 100%; background: none; border: 0; color: var(--muted); font-size: .8rem; padding: .5rem; cursor: pointer; }
 .load-more:hover { color: var(--ink); }
 
+/* Al arrastrar varios: los seleccionados se encogen a su título y el que llevas dice cuántos van */
+.moving .tc-card.selected > :not(.tc-head) { display: none; }
+.moving .tc-card.lead { opacity: .55; }
+.moving .tc-card.lead::after { content: attr(data-many); display: block; padding: 0 .55rem .4rem; }
+.drag-ghost { position: fixed; top: -200px; left: 0; width: 190px; display: grid; gap: .25rem; padding: .5rem .6rem; font-size: .85rem; background: #eaf0ff; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--blue); }
+
 /* Barra de selección (abajo, como TrueCoach) */
 .sel-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 12; display: flex; align-items: center; gap: .6rem; padding: .6rem 1rem; background: #1a1f2b; color: #fff; box-shadow: 0 -6px 20px rgba(0, 0, 0, .18); }
 .sel-bar[hidden] { display: none; }
@@ -764,6 +770,7 @@ body.dark .tc-group.linked { border-left-color: #9a93b0; }
 body.dark .calx .tc-rx, body.dark .tc-intro, body.dark .tc-warm, body.dark .tc-cool { color: #e4e2ea; }
 body.dark .tc-warm { border-bottom-color: #18161f; } body.dark .tc-cool { border-top-color: #18161f; }
 body.dark .calx .st-done .tc-title { color: #37b88f; }
+body.dark .drag-ghost { background: #0f3999; color: #fff; box-shadow: inset 0 0 0 1px #9fdaf5; }
 body.dark .calx .tc-card.selected { background: #0f3999; box-shadow: inset 0 0 0 1px #9fdaf5; }
 body.dark .calx .tc-card.editing { background: #2d2a36; }
 body.dark .calx .tc-card.editing.dirty { background: #3a2418; border-color: #f76d43; }
