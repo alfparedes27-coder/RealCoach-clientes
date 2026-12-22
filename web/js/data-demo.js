@@ -1,6 +1,7 @@
 // Modo demo: guarda todo en este dispositivo (localStorage) con datos de ejemplo.
 // Se usa automáticamente mientras config.js no tenga los datos de Supabase.
 import { uid, today, addDays } from './util.js';
+import { ls } from './ls.js';
 
 const KEY = 'realcoach-demo-v3';
 const SESSION = 'realcoach-demo-session';
@@ -98,46 +99,39 @@ function seed() {
 }
 
 export function createDemoStore() {
-  let db;
-  try { db = JSON.parse(localStorage.getItem(KEY)); } catch { db = null; }
-  if (!db || !db.profiles) { db = seed(); }
-  db.comments = db.comments || []; db.photos = db.photos || [];
-  db.notes = db.notes || []; db.programs = db.programs || []; db.pworkouts = db.pworkouts || []; db.assignments = db.assignments || [];
-  db.guestLinks = db.guestLinks || [];
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* sin almacenamiento */ } };
+  let db = JSON.parse(ls.get(KEY) || 'null');
+  if (!db || !db.profiles) db = seed();
+  for (const k of ['comments', 'photos', 'notes', 'programs', 'pworkouts', 'assignments', 'guestLinks']) db[k] = db[k] || [];
+  const save = () => ls.set(KEY, JSON.stringify(db));
   save();
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const sortW = (a, b) => (a.date === b.date ? (a.position || 0) - (b.position || 0) : a.date < b.date ? -1 : 1);
   let me = null;
   // Como en la base real: un borrador solo lo ve el entrenador.
   const visible = (w) => !w.draft || (me && me.role === 'coach');
-  const who = () => { if (me) return me; let id; try { id = localStorage.getItem(SESSION); } catch { id = null; } return db.profiles.find((x) => x.id === id) || db.profiles[0]; };
 
   return {
     mode: 'demo',
     async getProfile() {
-      let id; try { id = localStorage.getItem(SESSION); } catch { id = null; }
-      const p = db.profiles.find((x) => x.id === id);
-      me = p || null;
-      return p ? clone(p) : null;
+      const id = ls.get(SESSION);
+      me = db.profiles.find((x) => x.id === id) || null;
+      return me && clone(me);
     },
     async signIn(email) {
-      const p = db.profiles.find((x) => x.email === email) || db.profiles[0];
-      try { localStorage.setItem(SESSION, p.id); } catch { /* */ }
-      me = p;
-      return clone(p);
+      me = db.profiles.find((x) => x.email === email) || db.profiles[0];
+      ls.set(SESSION, me.id);
+      return clone(me);
     },
-    async signOut() { me = null; try { localStorage.removeItem(SESSION); } catch { /* */ } },
+    async signOut() { me = null; ls.del(SESSION); },
     onRecovery() { /* en demo no llegan correos */ },
     async requestPasswordReset() { /* en demo no se envía nada */ },
     async updatePassword() { return me ? clone(me) : null; },
-    demoUsers() { return clone(db.profiles); },
     resetDemo() { db = seed(); save(); },
 
     async listClients() { return clone(db.profiles.filter((p) => p.role === 'client')).sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '')); },
     async updateProfile(id, patch) { const p = db.profiles.find((x) => x.id === id); Object.assign(p, patch); save(); return clone(p); },
     async addClient({ full_name, email }) {
-      if (db.profiles.some((p) => p.email.toLowerCase() === email.toLowerCase())) throw new Error('Ya existe un cliente con ese correo.');
+      if (db.profiles.some((p) => (p.email || '').toLowerCase() === email.toLowerCase())) throw new Error('Ya existe un cliente con ese correo.');
       const p = { id: uid(), email, full_name, role: 'client', active: true };
       db.profiles.push(p); save(); return clone(p);
     },
@@ -172,10 +166,15 @@ export function createDemoStore() {
     async listWorkouts(clientId, from, to) {
       return clone(db.workouts.filter((w) => visible(w) && w.client_id === clientId && (!from || w.date >= from) && (!to || w.date <= to))).sort(sortW);
     },
+    async listPast(clientId, before, from, count) {
+      return clone(db.workouts.filter((w) => visible(w) && w.client_id === clientId && w.date < before && w.kind !== 'rest')
+        .sort(sortW).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(from, from + count));
+    },
+    async listLogged(clientId) { return clone(db.workouts.filter((w) => visible(w) && w.client_id === clientId && Object.keys(w.results || {}).length)); },
     async getWorkout(id) { const w = db.workouts.find((x) => x.id === id && visible(x)); return w ? clone(w) : null; },
     async saveWorkout(w) {
-      const { completed_at, missed_at, missed_reason, results, client_comment, ...rest } = w;
-      const row = { ...rest, updated_at: new Date().toISOString() };
+      const row = { ...w, updated_at: new Date().toISOString() };
+      for (const k of ['completed_at', 'missed_at', 'missed_reason', 'results', 'client_comment']) delete row[k]; // eso solo lo cambia quien entrena
       const cur = row.id && db.workouts.find((x) => x.id === row.id);
       if (cur) { Object.assign(cur, row); save(); return clone(cur); }
       const nw = { kind: 'workout', notes: '', draft: false, ...row, id: uid(), results: {}, completed_at: null, missed_at: null, missed_reason: null, client_comment: '' };
@@ -209,7 +208,11 @@ export function createDemoStore() {
     },
     async workoutsBetween(from, to) { return clone(db.workouts.filter((w) => visible(w) && w.date >= from && w.date <= to)).sort(sortW); },
 
-    async listComments(ids) { const s = new Set(ids); return clone(db.comments.filter((c) => s.has(c.workout_id))).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)); },
+    async listComments(id) { return clone(db.comments.filter((c) => c.workout_id === id)).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)); },
+    async listCommentsBetween(clientId, from, to) {
+      const ids = new Set(db.workouts.filter((w) => w.client_id === clientId && w.date >= from && w.date <= to).map((w) => w.id));
+      return clone(db.comments.filter((c) => ids.has(c.workout_id))).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+    },
     async listClientComments(clientId) {
       const ws = new Map(db.workouts.filter((w) => w.client_id === clientId).map((w) => [w.id, w]));
       return clone(db.comments.filter((c) => ws.has(c.workout_id)).map((c) => {
@@ -217,19 +220,15 @@ export function createDemoStore() {
       })).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
     },
     async addComment({ workout_id, item_id = null, body }) {
-      const u = who();
-      const c = { id: uid(), workout_id, item_id, author_id: u.id, author_role: u.role, body: body.trim(), created_at: new Date().toISOString() };
+      const c = { id: uid(), workout_id, item_id, author_id: me.id, author_role: me.role, body: body.trim(), created_at: new Date().toISOString() };
       db.comments.push(c); save(); return clone(c);
     },
-    async deleteComment(id) { db.comments = db.comments.filter((c) => c.id !== id); save(); },
 
     async listPhotos(clientId) { return clone(db.photos.filter((p) => p.client_id === clientId)).sort((a, b) => (a.created_at < b.created_at ? 1 : -1)); },
     async uploadPhoto(clientId, blob, caption) {
       const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
-      const p = { id: uid(), client_id: clientId, path: 'demo', url, caption: caption || '', uploaded_by: who().id, created_at: new Date().toISOString() };
-      db.photos.push(p);
-      try { save(); } catch { /* */ }
-      return clone(p);
+      const p = { id: uid(), client_id: clientId, path: 'demo', url, caption: caption || '', uploaded_by: me.id, created_at: new Date().toISOString() };
+      db.photos.push(p); save(); return clone(p);
     },
     async updatePhoto(id, caption) { const p = db.photos.find((x) => x.id === id); p.caption = caption; save(); return clone(p); },
     async giveAccess(clientId, { full_name, email }) {
@@ -255,7 +254,7 @@ export function createDemoStore() {
     async importWorkouts(rows, onProgress) {
       const refs = new Set(db.workouts.map((w) => w.source_ref).filter(Boolean));
       for (const r of rows) if (!refs.has(r.source_ref)) db.workouts.push({ id: uid(), results: {}, client_comment: '', ...r });
-      try { save(); } catch { /* el modo demo tiene poco espacio */ }
+      save();
       if (onProgress) onProgress(rows.length, rows.length);
       return rows.length;
     },
@@ -269,7 +268,6 @@ export function createDemoStore() {
       const nn = { color: 'green', ...n, id: uid(), created_at: new Date().toISOString() }; db.notes.push(nn); save(); return clone(nn);
     },
     async deleteNote(id) { db.notes = db.notes.filter((x) => x.id !== id); save(); },
-    async importNotes(rows) { for (const r of rows) if (!db.notes.some((x) => x.source_ref === r.source_ref)) db.notes.push({ id: uid(), ...r }); save(); return rows.length; },
     async countCompleted(clientId) { return db.workouts.filter((w) => w.client_id === clientId && w.completed_at).length; },
 
     // ---------- Programas ----------
@@ -341,7 +339,7 @@ export function createDemoStore() {
         }
         n++; if (onProgress) onProgress(n, list.length);
       }
-      try { save(); } catch { /* */ }
+      save();
       return n;
     },
   };
@@ -349,13 +347,13 @@ export function createDemoStore() {
 
 // Vista del invitado en modo demo (mismas reglas que las funciones de Supabase).
 export function createDemoGuestStore(token) {
-  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+  const load = () => JSON.parse(ls.get(KEY) || '{}');
   const active = (db) => (db.guestLinks || []).find((l) => l.token === token && !l.revoked_at && today() <= l.end_date);
   const find = (db, id) => { const l = active(db); if (!l) throw new Error('Este enlace ya no está activo.');
     const w = (db.workouts || []).find((x) => x.id === id && x.client_id === l.client_id && x.kind !== 'rest' && !x.draft && x.date >= l.start_date && x.date <= l.end_date);
     if (!w) throw new Error('No autorizado'); return w; };
   const out = (w) => ({ id: w.id, results: w.results, client_comment: w.client_comment, completed_at: w.completed_at, missed_at: w.missed_at, missed_reason: w.missed_reason });
-  const write = (db) => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* */ } };
+  const write = (db) => ls.set(KEY, JSON.stringify(db));
   return {
     mode: 'demo',
     async view() {

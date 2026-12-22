@@ -1,10 +1,17 @@
 // Conexión real con Supabase (se usa cuando config.js tiene la URL y la clave).
-const LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { createClient } from '@supabase/supabase-js';
 
-const COLS = ['client_id', 'date', 'position', 'title', 'warmup', 'cooldown', 'items', 'kind', 'notes', 'draft'];
+// Columnas que se guardan de cada tabla.
+const WORKOUT = ['client_id', 'date', 'position', 'title', 'warmup', 'cooldown', 'items', 'kind', 'notes', 'draft'];
+const PROGRAM = ['name', 'description', 'tags', 'weeks', 'sync_enabled'];
+const PROGRAM_WORKOUT = ['program_id', 'day', 'position', 'kind', 'title', 'notes', 'warmup', 'cooldown', 'items'];
+const row = (cols, o) => Object.fromEntries(cols.filter((c) => c in o).map((c) => [c, o[c]]));
+const stamped = (cols, o) => ({ ...row(cols, o), updated_at: new Date().toISOString() });
+// Lo que se lee para listas y porcentajes: sin los ejercicios, que son casi todo el peso.
+const LIGHT = 'id, client_id, date, kind, title, completed_at, missed_at, missed_reason, client_comment';
+const EXERCISE = 'id, name, video_url, notes';
 const PHOTOS = 'client-photos';
-const PCOLS = ['name', 'description', 'tags', 'weeks', 'sync_enabled'];
-const PWCOLS = ['program_id', 'day', 'position', 'kind', 'title', 'notes', 'warmup', 'cooldown', 'items'];
+const PAGE = 1000; // Supabase no entrega más filas por consulta
 
 function friendly(error) {
   const m = (error && (error.message || error.error_description)) || String(error);
@@ -22,11 +29,44 @@ function friendly(error) {
   return m;
 }
 const check = ({ data, error }) => { if (error) throw new Error(friendly(error)); return data; };
+// Trae todas las filas, de 1000 en 1000. query() arma la consulta; debe tener un orden sin empates.
+async function all(query) {
+  const out = [];
+  for (;;) {
+    const rows = check(await query().range(out.length, out.length + PAGE - 1));
+    out.push(...rows);
+    if (rows.length < PAGE) return out;
+  }
+}
+// Fecha de hoy en Ecuador (UTC−5), sin importar la zona del dispositivo.
+const ecuadorToday = () => new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
 const guestSchema = (e) => (/guest_links|schema cache|does not exist/i.test(e.message)
   ? new Error('Falta actualizar la base de datos: en Supabase → SQL Editor ejecuta la parte "VERSIÓN 9" de schema.sql.') : e);
 
-export async function createSupabaseStore(url, key) {
-  const { createClient } = await import(LIB);
+// Crea la cuenta de un cliente sin cerrar tu sesión (usa una conexión aparte).
+async function signUp(url, key, { full_name, email, password }, reuse) {
+  const tmp = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'realcoach-signup' } });
+  const cred = { email: email.trim(), password };
+  const up = await tmp.auth.signUp({ ...cred, options: { data: { full_name } } });
+  const exists = up.error ? /already (been )?registered/i.test(up.error.message || '')
+    : !!up.data.user && Array.isArray(up.data.user.identities) && !up.data.user.identities.length;
+  let user;
+  if (exists) {
+    if (!reuse) throw new Error('Ya existe un usuario con ese correo.');
+    // Un intento anterior pudo crear la cuenta: si la contraseña es la misma, se reutiliza.
+    const si = await tmp.auth.signInWithPassword(cred);
+    if (si.error) throw new Error('Ya existe un usuario con ese correo y la contraseña no coincide. Usa otro correo, o la misma contraseña del intento anterior.');
+    user = si.data.user;
+  } else {
+    const data = check(up);
+    if (!data.session) throw new Error('La cuenta quedó pendiente de confirmar por correo. En Supabase desactiva "Confirm email" (Authentication → Sign In / Providers → Email) y confirma este usuario en Authentication → Users.');
+    user = data.user;
+  }
+  await tmp.auth.signOut();
+  return user.id;
+}
+
+export function createSupabaseStore(url, key) {
   const sb = createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'realcoach-auth' } });
   // Al volver desde el enlace del correo, Supabase avisa con PASSWORD_RECOVERY.
   const recoveryListeners = [];
@@ -68,37 +108,16 @@ export async function createSupabaseStore(url, key) {
     async updateProfile(id, patch) {
       return check(await sb.from('profiles').update(patch).eq('id', id).select().single());
     },
-    // Crea la cuenta del cliente sin cerrar tu sesión (usa una conexión aparte).
     async addClient({ full_name, email, password }) {
-      const tmp = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'realcoach-signup' } });
-      const data = check(await tmp.auth.signUp({ email: email.trim(), password, options: { data: { full_name } } }));
-      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) throw new Error('Ya existe un usuario con ese correo.');
-      if (!data.session) throw new Error('La cuenta quedó pendiente de confirmar por correo. En Supabase desactiva "Confirm email" (Authentication → Sign In / Providers → Email) y confirma este usuario en Authentication → Users.');
-      await tmp.auth.signOut();
+      const id = await signUp(url, key, { full_name, email, password }, false);
       // El perfil lo crea la base de datos; le ponemos el nombre por si acaso.
-      const id = data.user.id;
       await sb.from('profiles').update({ full_name }).eq('id', id);
       return { id, email, full_name, role: 'client', active: true };
     },
     // Da acceso a un cliente importado (sin acceso): crea su cuenta y le pasa
-    // todo su historial en un solo paso. Si un intento anterior ya creó la
-    // cuenta con este correo y contraseña, la reutiliza.
-    async giveAccess(clientId, { full_name, email, password }) {
-      const tmp = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'realcoach-signup' } });
-      let accountId;
-      const up = await tmp.auth.signUp({ email: email.trim(), password, options: { data: { full_name } } });
-      const exists = (up.error && /already registered|already been registered/i.test(up.error.message || ''))
-        || (!up.error && up.data.user && Array.isArray(up.data.user.identities) && up.data.user.identities.length === 0);
-      if (exists) {
-        const si = await tmp.auth.signInWithPassword({ email: email.trim(), password });
-        if (si.error) throw new Error('Ya existe un usuario con ese correo y la contraseña no coincide. Usa otro correo, o la misma contraseña del intento anterior.');
-        accountId = si.data.user.id;
-      } else {
-        const data = check(up);
-        if (!data.session) throw new Error('La cuenta quedó pendiente de confirmar por correo. En Supabase desactiva "Confirm email" (Authentication → Sign In / Providers → Email) y confirma este usuario en Authentication → Users.');
-        accountId = data.user.id;
-      }
-      await tmp.auth.signOut();
+    // todo su historial en un solo paso.
+    async giveAccess(clientId, data) {
+      const accountId = await signUp(url, key, data, true);
       try {
         return check(await sb.rpc('give_client_access', { p_offline: clientId, p_account: accountId }));
       } catch (e) {
@@ -109,12 +128,12 @@ export async function createSupabaseStore(url, key) {
       }
     },
 
-    async listExercises() { return check(await sb.from('exercises').select('*').order('name')); },
+    async listExercises() { return all(() => sb.from('exercises').select(EXERCISE).order('name').order('id')); },
     async saveExercise(ex) {
-      const row = { name: ex.name.trim(), video_url: ex.video_url || null, notes: ex.notes || null };
+      const data = { name: ex.name.trim(), video_url: ex.video_url || null, notes: ex.notes || null };
       try {
-        if (ex.id) return check(await sb.from('exercises').update(row).eq('id', ex.id).select().single());
-        return check(await sb.from('exercises').insert(row).select().single());
+        if (ex.id) return check(await sb.from('exercises').update(data).eq('id', ex.id).select(EXERCISE).single());
+        return check(await sb.from('exercises').insert(data).select(EXERCISE).single());
       } catch (e) {
         if (/duplicate key|unique/i.test(e.message)) throw new Error('Ya tienes un ejercicio con ese nombre.');
         throw e;
@@ -122,33 +141,37 @@ export async function createSupabaseStore(url, key) {
     },
     async deleteExercise(id) { check(await sb.from('exercises').delete().eq('id', id)); },
 
-    async listWorkouts(clientId, from, to) {
-      let q = sb.from('workouts').select('*').eq('client_id', clientId);
-      if (from) q = q.gte('date', from);
-      if (to) q = q.lte('date', to);
-      return check(await q.order('date').order('position'));
+    // light: sin los ejercicios (para porcentajes y listas).
+    async listWorkouts(clientId, from, to, { light = false } = {}) {
+      return all(() => sb.from('workouts').select(light ? LIGHT : '*').eq('client_id', clientId)
+        .gte('date', from).lte('date', to).order('date').order('position').order('id'));
+    },
+    // Historial del cliente: del más reciente al más antiguo, por partes.
+    async listPast(clientId, before, from, count) {
+      return check(await sb.from('workouts').select('*').eq('client_id', clientId).lt('date', before).neq('kind', 'rest')
+        .order('date', { ascending: false }).order('position').order('id').range(from, from + count - 1));
+    },
+    // Solo los entrenamientos donde el cliente anotó lo que hizo.
+    async listLogged(clientId) {
+      return all(() => sb.from('workouts').select('id, date, items, results').eq('client_id', clientId).neq('results', '{}')
+        .order('date', { ascending: false }).order('id'));
     },
     async getWorkout(id) { return check(await sb.from('workouts').select('*').eq('id', id).maybeSingle()); },
     async saveWorkout(w) {
-      const row = {};
-      for (const c of COLS) if (c in w) row[c] = w[c];
-      row.updated_at = new Date().toISOString();
-      if (w.id) return check(await sb.from('workouts').update(row).eq('id', w.id).select().single());
-      return check(await sb.from('workouts').insert(row).select().single());
+      const data = stamped(WORKOUT, w);
+      if (w.id) return check(await sb.from('workouts').update(data).eq('id', w.id).select().single());
+      return check(await sb.from('workouts').insert(data).select().single());
     },
-    async saveWorkouts(list) {
-      const rows = list.map((w) => { const r = {}; for (const c of COLS) if (c in w) r[c] = w[c]; return r; });
-      return check(await sb.from('workouts').insert(rows).select());
-    },
+    async saveWorkouts(list) { return check(await sb.from('workouts').insert(list.map((w) => row(WORKOUT, w))).select()); },
     async deleteWorkout(id) { check(await sb.from('workouts').delete().eq('id', id)); },
     async logWorkout(id, results, comment, completed) {
       return check(await sb.rpc('log_workout', { p_workout_id: id, p_results: results, p_comment: comment, p_completed: completed }));
     },
     async recentCompleted(limit = 40) {
-      return check(await sb.from('workouts').select('*').not('completed_at', 'is', null).order('completed_at', { ascending: false }).limit(limit));
+      return check(await sb.from('workouts').select(LIGHT).not('completed_at', 'is', null).order('completed_at', { ascending: false }).limit(limit));
     },
     async workoutsBetween(from, to) {
-      return check(await sb.from('workouts').select('*').gte('date', from).lte('date', to).order('date'));
+      return all(() => sb.from('workouts').select(LIGHT).gte('date', from).lte('date', to).order('date').order('id'));
     },
     // "Publicar semana": los borradores del cliente entre dos fechas pasan a publicados.
     async publishWorkouts(clientId, from, to) {
@@ -160,9 +183,11 @@ export async function createSupabaseStore(url, key) {
     },
 
     // ---------- Comentarios ----------
-    async listComments(workoutIds) {
-      if (!workoutIds.length) return [];
-      return check(await sb.from('comments').select('*').in('workout_id', workoutIds).order('created_at'));
+    async listComments(workoutId) { return check(await sb.from('comments').select('*').eq('workout_id', workoutId).order('created_at')); },
+    // Los del calendario: se piden por fechas, a la vez que los entrenamientos.
+    async listCommentsBetween(clientId, from, to) {
+      return all(() => sb.from('comments').select('*, workouts!inner(client_id, date)').eq('workouts.client_id', clientId)
+        .gte('workouts.date', from).lte('workouts.date', to).order('created_at').order('id'));
     },
     async listClientComments(clientId, limit = 300) {
       return check(await sb.from('comments').select('*, workouts!inner(client_id, date, title, items)')
@@ -171,7 +196,6 @@ export async function createSupabaseStore(url, key) {
     async addComment({ workout_id, item_id = null, body }) {
       return check(await sb.from('comments').insert({ workout_id, item_id, body: body.trim() }).select().single());
     },
-    async deleteComment(id) { check(await sb.from('comments').delete().eq('id', id)); },
 
     // ---------- Fotos del equipo ----------
     async listPhotos(clientId) {
@@ -195,7 +219,7 @@ export async function createSupabaseStore(url, key) {
       return check(await sb.from('profiles').insert({ full_name, role: 'client', has_access: false, active, source }).select().single());
     },
     async importExercises(rows) {
-      const existing = check(await sb.from('exercises').select('id, name, video_url, muscles'));
+      const existing = await all(() => sb.from('exercises').select('id, name, video_url, muscles').order('id'));
       const byName = new Map(existing.map((e) => [e.name.trim().toLowerCase(), e]));
       const fresh = [];
       let updated = 0;
@@ -227,15 +251,11 @@ export async function createSupabaseStore(url, key) {
     // ---------- Notas privadas ----------
     async listNotes(clientId) { return check(await sb.from('client_notes').select('*').eq('client_id', clientId).order('due', { ascending: false })); },
     async saveNote(n) {
-      const row = { client_id: n.client_id, due: n.due, body: n.body, color: n.color || 'green', updated_at: new Date().toISOString() };
-      if (n.id) return check(await sb.from('client_notes').update(row).eq('id', n.id).select().single());
-      return check(await sb.from('client_notes').insert(row).select().single());
+      const data = { client_id: n.client_id, due: n.due, body: n.body, color: n.color || 'green', updated_at: new Date().toISOString() };
+      if (n.id) return check(await sb.from('client_notes').update(data).eq('id', n.id).select().single());
+      return check(await sb.from('client_notes').insert(data).select().single());
     },
     async deleteNote(id) { check(await sb.from('client_notes').delete().eq('id', id)); },
-    async importNotes(rows) {
-      for (let i = 0; i < rows.length; i += 200) check(await sb.from('client_notes').upsert(rows.slice(i, i + 200), { onConflict: 'source_ref', ignoreDuplicates: true }));
-      return rows.length;
-    },
     async countCompleted(clientId) {
       const { count, error } = await sb.from('workouts').select('id', { count: 'exact', head: true }).eq('client_id', clientId).not('completed_at', 'is', null);
       if (error) throw new Error(friendly(error));
@@ -258,7 +278,7 @@ export async function createSupabaseStore(url, key) {
     },
     async listActiveGuestLinks() {
       try {
-        return check(await sb.from('guest_links').select('*').is('revoked_at', null).gte('end_date', new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10)).order('created_at', { ascending: false }));
+        return check(await sb.from('guest_links').select('*').is('revoked_at', null).gte('end_date', ecuadorToday()).order('created_at', { ascending: false }));
       } catch (e) { throw guestSchema(e); }
     },
     async updateGuestLink(id, patch) { return check(await sb.from('guest_links').update(patch).eq('id', id).select().single()); },
@@ -272,32 +292,28 @@ export async function createSupabaseStore(url, key) {
     },
     async getProgram(id) { return check(await sb.from('programs').select('*').eq('id', id).maybeSingle()); },
     async saveProgram(p) {
-      const row = {};
-      for (const c of PCOLS) if (c in p) row[c] = p[c];
-      row.updated_at = new Date().toISOString();
-      if (p.id) return check(await sb.from('programs').update(row).eq('id', p.id).select().single());
-      return check(await sb.from('programs').insert(row).select().single());
+      const data = stamped(PROGRAM, p);
+      if (p.id) return check(await sb.from('programs').update(data).eq('id', p.id).select().single());
+      return check(await sb.from('programs').insert(data).select().single());
     },
     async deleteProgram(id) { check(await sb.from('programs').delete().eq('id', id)); },
     async duplicateProgram(id, name) {
       const p = await this.getProgram(id);
       const copy = await this.saveProgram({ name, description: p.description, tags: p.tags, weeks: p.weeks });
       const ws = await this.listProgramWorkouts(id);
-      if (ws.length) await this.saveProgramWorkouts(ws.map(({ id: _i, program_id: _p, created_at: _c, updated_at: _u, ...w }) => ({ ...w, program_id: copy.id })));
+      if (ws.length) await this.saveProgramWorkouts(ws.map((w) => ({ ...w, program_id: copy.id })));
       return copy;
     },
     async listProgramWorkouts(programId) {
-      return check(await sb.from('program_workouts').select('*').eq('program_id', programId).order('day').order('position'));
+      return all(() => sb.from('program_workouts').select('*').eq('program_id', programId).order('day').order('position').order('id'));
     },
     async saveProgramWorkout(w) {
-      const row = {};
-      for (const c of PWCOLS) if (c in w) row[c] = w[c];
-      row.updated_at = new Date().toISOString();
-      if (w.id) return check(await sb.from('program_workouts').update(row).eq('id', w.id).select().single());
-      return check(await sb.from('program_workouts').insert(row).select().single());
+      const data = stamped(PROGRAM_WORKOUT, w);
+      if (w.id) return check(await sb.from('program_workouts').update(data).eq('id', w.id).select().single());
+      return check(await sb.from('program_workouts').insert(data).select().single());
     },
     async saveProgramWorkouts(list) {
-      const rows = list.map((w) => { const r = {}; for (const c of PWCOLS) if (c in w) r[c] = w[c]; return r; });
+      const rows = list.map((w) => row(PROGRAM_WORKOUT, w));
       const out = [];
       for (let i = 0; i < rows.length; i += 200) out.push(...check(await sb.from('program_workouts').insert(rows.slice(i, i + 200)).select()));
       return out;
@@ -305,10 +321,9 @@ export async function createSupabaseStore(url, key) {
     async deleteProgramWorkout(id) { check(await sb.from('program_workouts').delete().eq('id', id)); },
     // "Sincronizar cambios": aplica la plantilla a lo que el cliente aún no hizo.
     async syncProgramWorkout(pw, deleted = false) {
-      const today = new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
       let q = sb.from('workouts');
       q = deleted ? q.delete() : q.update({ title: pw.title, notes: pw.notes, warmup: pw.warmup, cooldown: pw.cooldown, items: pw.items, kind: pw.kind, updated_at: new Date().toISOString() });
-      check(await q.eq('program_workout_id', pw.id).gte('date', today).is('completed_at', null).is('missed_at', null));
+      check(await q.eq('program_workout_id', pw.id).gte('date', ecuadorToday()).is('completed_at', null).is('missed_at', null));
     },
     async listAssignments(programId) {
       return check(await sb.from('program_assignments').select('*, profiles(full_name)').eq('program_id', programId).order('start_date', { ascending: false }));
@@ -322,8 +337,8 @@ export async function createSupabaseStore(url, key) {
       for (const p of list) {
         const ex = check(await sb.from('programs').select('id').eq('source_ref', p.source_ref).maybeSingle());
         if (ex) { n++; if (onProgress) onProgress(n, list.length); continue; }
-        const row = check(await sb.from('programs').insert({ name: p.name, description: p.description || null, tags: p.tags || [], weeks: p.weeks || 1, source_ref: p.source_ref }).select().single());
-        if (p.workouts.length) await this.saveProgramWorkouts(p.workouts.map((w) => ({ ...w, program_id: row.id })));
+        const saved = check(await sb.from('programs').insert({ name: p.name, description: p.description || null, tags: p.tags || [], weeks: p.weeks || 1, source_ref: p.source_ref }).select().single());
+        if (p.workouts.length) await this.saveProgramWorkouts(p.workouts.map((w) => ({ ...w, program_id: saved.id })));
         n++; if (onProgress) onProgress(n, list.length);
       }
       return n;
@@ -332,8 +347,7 @@ export async function createSupabaseStore(url, key) {
 }
 
 // Vista del invitado: no inicia sesión; todo pasa por funciones que validan el enlace.
-export async function createGuestStore(url, key, token) {
-  const { createClient } = await import(LIB);
+export function createGuestStore(url, key, token) {
   const sb = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'realcoach-guest' } });
   return {
     mode: 'supabase',

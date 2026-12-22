@@ -1034,3 +1034,64 @@ end;
 $$;
 revoke all on function public.give_client_access(uuid, uuid) from public, anon;
 grant execute on function public.give_client_access(uuid, uuid) to authenticated;
+
+-- =====================================================================
+--  VERSIÓN 11 · Consultas más rápidas y un arreglo de hora
+--  Mismos permisos de siempre. Se puede ejecutar de nuevo sin perder datos.
+-- =====================================================================
+-- (select …) hace que Postgres pregunte "¿quién eres?" una vez por consulta y no una vez por fila.
+alter policy profiles_select on public.profiles using (id = (select auth.uid()) or (select public.is_coach()));
+alter policy profiles_insert on public.profiles with check ((select public.is_coach()) and role = 'client' and has_access = false);
+alter policy profiles_update on public.profiles using ((select public.is_coach())) with check ((select public.is_coach()));
+alter policy profiles_delete on public.profiles using ((select public.is_coach()) and id <> (select auth.uid()));
+
+alter policy workouts_select on public.workouts using ((client_id = (select auth.uid()) and not draft) or (select public.is_coach()));
+alter policy workouts_insert on public.workouts with check ((select public.is_coach()));
+alter policy workouts_update on public.workouts using ((select public.is_coach())) with check ((select public.is_coach()));
+alter policy workouts_delete on public.workouts using ((select public.is_coach()));
+
+alter policy comments_select on public.comments using (exists (select 1 from public.workouts w
+  where w.id = comments.workout_id and ((w.client_id = (select auth.uid()) and not w.draft) or (select public.is_coach()))));
+alter policy comments_insert on public.comments with check (exists (select 1 from public.workouts w
+  where w.id = comments.workout_id and ((w.client_id = (select auth.uid()) and not w.draft) or (select public.is_coach()))));
+alter policy comments_delete on public.comments using (author_id = (select auth.uid()) or (select public.is_coach()));
+
+alter policy photos_select on public.client_photos using (client_id = (select auth.uid()) or (select public.is_coach()));
+alter policy photos_insert on public.client_photos with check ((client_id = (select auth.uid()) or (select public.is_coach())) and uploaded_by = (select auth.uid()));
+alter policy photos_update on public.client_photos using (uploaded_by = (select auth.uid()) or (select public.is_coach()))
+  with check (uploaded_by = (select auth.uid()) or (select public.is_coach()));
+alter policy photos_delete on public.client_photos using (uploaded_by = (select auth.uid()) or (select public.is_coach()));
+
+alter policy client_notes_all on public.client_notes using ((select public.is_coach())) with check ((select public.is_coach()));
+alter policy guest_links_all on public.guest_links using ((select public.is_coach())) with check ((select public.is_coach()));
+alter policy programs_all on public.programs using ((select public.is_coach())) with check ((select public.is_coach()));
+alter policy program_workouts_all on public.program_workouts using ((select public.is_coach())) with check ((select public.is_coach()));
+alter policy program_assignments_all on public.program_assignments using ((select public.is_coach())) with check ((select public.is_coach()));
+
+-- Biblioteca: leer ya lo cubre exercises_select; escribir queda solo para el entrenador.
+drop policy if exists exercises_write on public.exercises;
+drop policy if exists exercises_insert on public.exercises;
+drop policy if exists exercises_update on public.exercises;
+drop policy if exists exercises_delete on public.exercises;
+create policy exercises_insert on public.exercises for insert to authenticated with check ((select public.is_coach()));
+create policy exercises_update on public.exercises for update to authenticated using ((select public.is_coach())) with check ((select public.is_coach()));
+create policy exercises_delete on public.exercises for delete to authenticated using ((select public.is_coach()));
+
+create index if not exists comments_author on public.comments (author_id);
+create index if not exists client_photos_uploaded_by on public.client_photos (uploaded_by);
+
+-- "Quitar programa" usaba la fecha de Londres: después de las 7 p. m. en Ecuador ya era "mañana"
+-- y dejaba sin quitar el entrenamiento de hoy.
+create or replace function public.unassign_program(p_assignment uuid)
+returns integer language plpgsql set search_path = public as $$
+declare v_n int;
+begin
+  if not public.is_coach() then raise exception 'Solo el entrenador puede quitar programas'; end if;
+  delete from public.workouts
+   where assignment_id = p_assignment and date >= (now() at time zone 'America/Guayaquil')::date
+     and completed_at is null and missed_at is null;
+  get diagnostics v_n = row_count;
+  delete from public.program_assignments where id = p_assignment;
+  return v_n;
+end;
+$$;

@@ -9,7 +9,7 @@ const CIRCUIT_RE = /circuit|amrap|emom|metcon|finisher|tabata/i;
 const ROUNDS_RE = /x\s*\d+\s*(rounds?|rondas?|vueltas?)/i;
 
 // Convierte el texto de un "Workout Log" de TrueCoach en entrenamientos.
-export function parseTrueCoach(text) {
+function parseTrueCoach(text) {
   const t = String(text || '').replace(/\r\n?/g, '\n');
   const head = t.match(/^Workout Log:\s*(.+)$/m);
   if (!head) return null;
@@ -52,7 +52,7 @@ export function parseTrueCoach(text) {
 }
 
 // Pasa los entrenamientos leídos al formato de Real Coach.
-export function toRows(parsed, clientId, lib) {
+function toRows(parsed, clientId, lib) {
   const perDay = {};
   const now = Date.now();
   return parsed.workouts.map((w) => {

@@ -15,13 +15,18 @@ Costo: $0 (GitHub Pages + plan gratuito de Supabase).
 
 | Carpeta | Qué es |
 |---|---|
-| `web/` | La app (HTML, CSS y JavaScript, sin compilación) |
+| `web/` | La app (HTML, CSS y JavaScript). Aquí se hacen los cambios |
+| `build.mjs` | Junta y comprime `web/` en `dist/`, que es lo que se publica |
 | `web/config.js` | Aquí van la URL y la clave pública de Supabase |
 | `supabase/schema.sql` | Crea la base de datos y las reglas de seguridad |
-| `.github/workflows/deploy.yml` | Publica `web/` en GitHub Pages en cada cambio |
+| `.github/workflows/deploy.yml` | Arma la app y la publica en GitHub Pages en cada cambio a `main` |
 
 Mientras `config.js` esté vacío, la app funciona en **modo demo** (datos de ejemplo guardados solo en el
 dispositivo).
+
+**Armado:** GitHub lo hace solo en cada publicación. Para verlo en tu computadora: `npm ci && npm run build` y abre
+`dist/` con un servidor local (`npx serve dist`). Cada parte (entrenador, cliente, invitado, inglés) queda en su
+propio archivo, así cada persona descarga solo lo que usa.
 
 ## Puesta en marcha (una sola vez)
 

@@ -1,7 +1,7 @@
 // Ventana para crear o editar un ejercicio de la biblioteca, con el video de YouTube
 // revisado al momento (vista previa y aviso si el enlace no sirve).
 // La usan la Biblioteca (página y panel) y el editor de entrenamientos del calendario.
-import { esc, videoHTML, videoInfo, wireVideos, youtubeSearchUrl, openModal, confirmDialog, toast } from './util.js';
+import { esc, videoHTML, videoInfo, wireVideos, youtubeSearchUrl, openModal, modalHead, confirmDialog, toast } from './util.js';
 
 function videoState(url) {
   const u = (url || '').trim();
@@ -14,7 +14,7 @@ function videoState(url) {
 // onSaved(saved): si se pasa, se llama con el ejercicio guardado en lugar de recargar la página.
 // focus: 'video' para empezar en el campo del video.
 export function exerciseDialog(ctx, ex, { onSaved, onDeleted, focus } = {}) {
-  const m = openModal(`<div class="modal-head"><h2>${ex.id ? 'Editar ejercicio' : 'Nuevo ejercicio'}</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+  const m = openModal(`${modalHead(ex.id ? 'Editar ejercicio' : 'Nuevo ejercicio')}
     <form class="modal-body form ex-form" id="f">
       <label>Nombre<input name="name" required value="${esc(ex.name || '')}" autocomplete="off"></label>
       <label>Video de YouTube

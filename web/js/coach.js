@@ -1,14 +1,15 @@
 // Vistas del ENTRENADOR: clientes, área del cliente (calendario, comentarios,
 // cumplimiento, fotos), biblioteca y actividad.
 import {
-  esc, uid, today, addDays, startOfWeek, daysBetween, fmtShort, fmtLong, fmtDateTime, dayNum, dayName, monthName,
-  computeLabels, itemRx, parseSets, videoHTML, wireVideos, youtubeSearchUrl, norm, workoutStatus, MISS_REASONS,
-  toast, openModal, confirmDialog, openVideoModal, icon, autoGrow, compressImage,
+  esc, today, addDays, startOfWeek, fmtShort, fmtDateTime, dayNum, monthName, youtubeSearchUrl, norm, initials,
+  doneRate, rateHTML, MISS_REASONS, toast, copyText, openModal, modalHead, confirmDialog, openVideoModal, wireMenus, listenWhile, icon,
 } from './util.js';
-
-import { renderCalendar, threadHTML, wireThreads, firstName, NOTE_COLORS } from './calendar.js';
+import { ls } from './ls.js';
+import { tr } from './i18n.js';
+import { renderCalendar, threadHTML, wireThreads, firstName, noteDialog } from './calendar.js';
 import { newGuestDialog, guestLinksDialog, quickShareDialog } from './guest-links.js';
 import { exerciseDialog } from './exercise-dialog.js';
+import { renderPhotos } from './photos.js';
 
 // =====================================================================
 //  LISTA DE CLIENTES
@@ -25,28 +26,26 @@ export async function renderClients(ctx, view, params = new URLSearchParams()) {
 
   const t = today();
   const [clients, ws, activeLinks] = await Promise.all([ctx.store.listClients(), ctx.store.workoutsBetween(addDays(t, -90), addDays(t, 60)),
-    ctx.store.listActiveGuestLinks ? ctx.store.listActiveGuestLinks().catch(() => []) : []]);
+    ctx.store.listActiveGuestLinks().catch(() => [])]);
   ctx.cache.clients = clients;
   const linkOf = new Map(); // enlace de invitado activo más reciente de cada cliente
   for (const l of activeLinks) if (!linkOf.has(l.client_id)) linkOf.set(l.client_id, l);
   const byClient = new Map();
   for (const w of ws) { if (!byClient.has(w.client_id)) byClient.set(w.client_id, []); byClient.get(w.client_id).push(w); }
   const info = (c) => {
-    const mine = (byClient.get(c.id) || []).filter((w) => w.kind !== 'rest');
-    const rate = (n) => { const p = mine.filter((w) => w.date < t && w.date >= addDays(t, -n)); return p.length ? Math.round((p.filter((w) => w.completed_at).length / p.length) * 100) : null; };
-    const next = mine.filter((w) => w.date >= t && !w.completed_at).sort((a, b) => (a.date < b.date ? -1 : 1))[0];
-    return { r: [rate(7), rate(30), rate(90)], next: next ? next.date : null };
+    const mine = byClient.get(c.id) || [];
+    const next = mine.find((w) => w.date >= t && w.kind !== 'rest' && !w.completed_at); // vienen ordenados por fecha
+    return { r: [7, 30, 90].map((n) => doneRate(mine, n, t)), next: next ? next.date : null };
   };
   const dueChip = (d) => (!d ? '<span class="due-chip none">Sin programación</span>' : d === t ? '<span class="due-chip">Hoy</span>'
     : d === addDays(t, 1) ? '<span class="due-chip">Mañana</span>' : `<span class="due-chip later">${esc(fmtShort(d))}</span>`);
-  const pct = (v) => `<b class="${v == null ? 'na' : v >= 70 ? 'good' : v >= 40 ? 'mid' : 'bad'}">${v == null ? '—' : v + '%'}</b>`;
 
   function draw() {
     const act = clients.filter((c) => c.active !== false); const arch = clients.filter((c) => c.active === false);
     view.querySelector('#n-act').textContent = act.length; view.querySelector('#n-arch').textContent = arch.length;
     view.querySelectorAll('[data-ct]').forEach((b) => b.classList.toggle('on', b.dataset.ct === state.tab));
     const q = norm(state.q);
-    let rows = (state.tab === 'act' ? act : arch).filter((c) => !q || norm(c.full_name || c.email || '').includes(q)).map((c) => ({ c, ...info(c) }));
+    const rows = (state.tab === 'act' ? act : arch).filter((c) => !q || norm(c.full_name || c.email || '').includes(q)).map((c) => ({ c, ...info(c) }));
     const dir = state.sort.startsWith('-') ? -1 : 1; const key = state.sort.replace('-', '');
     rows.sort((a, b) => dir * (key === 'due' ? ((a.next || '9999') < (b.next || '9999') ? -1 : 1) : key === 'rate' ? ((a.r[1] ?? -1) - (b.r[1] ?? -1))
       : (a.c.full_name || '').localeCompare(b.c.full_name || '')));
@@ -57,9 +56,9 @@ export async function renderClients(ctx, view, params = new URLSearchParams()) {
       <div class="crow cth"><button data-sort="name">Nombre${arrow('name')}</button><button data-sort="due">Próximo${arrow('due')}</button>
         <button data-sort="rate" title="Cumplimiento a 7, 30 y 90 días">Cumplimiento${arrow('rate')}<small>7 · 30 · 90 días</small></button><span>Acceso</span><span></span></div>
       ${rows.map(({ c, r, next }) => `<div class="crow" data-id="${esc(c.id)}">
-        <a class="cname" href="#/cliente/${esc(c.id)}"><span class="avatar sm">${esc((c.full_name || c.email || '?').split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase())}</span>${esc(c.full_name || c.email)}</a>
+        <a class="cname" href="#/cliente/${esc(c.id)}"><span class="avatar sm">${esc(initials(c.full_name || c.email))}</span>${esc(c.full_name || c.email)}</a>
         <span>${state.tab === 'act' ? dueChip(next) : '<span class="muted small">Archivado</span>'}</span>
-        <span class="rates3">${r.map(pct).join('')}</span>
+        <span class="rates3">${r.map((v) => rateHTML(v, 'na')).join('')}</span>
         <span class="acc-cell">${c.has_access === false ? (c.source === 'guest' ? '<span class="chip">Invitado</span>' : '<span class="chip">Sin acceso</span>') : '<span class="chip ok">Con acceso</span>'}${linkOf.has(c.id) ? `<button class="btn sm send-link" data-send title="Enviar o copiar su enlace de invitado (activo hasta el ${esc(fmtShort(linkOf.get(c.id).end_date))})">${icon('link', 14)} Enviar enlace</button>` : ''}</span>
         <span class="menu-wrap"><button class="icon-btn sm" data-more aria-label="Más opciones">⋯</button>
           <div class="pop-menu" hidden>${c.has_access === false ? '<button data-access>Dar acceso a la app</button>' : ''}<button data-guest>Enlace de invitado</button><button data-edit>Editar datos</button><button data-arch>${c.active === false ? 'Reactivar' : 'Archivar'}</button></div></span>
@@ -67,8 +66,6 @@ export async function renderClients(ctx, view, params = new URLSearchParams()) {
     list.querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.sort; state.sort = state.sort === k ? '-' + k : k; draw(); }));
     list.querySelectorAll('.crow[data-id]').forEach((row) => {
       const c = clients.find((x) => x.id === row.dataset.id);
-      const pop = row.querySelector('.pop-menu');
-      row.querySelector('[data-more]').addEventListener('click', (e) => { e.stopPropagation(); const was = pop.hidden; view.querySelectorAll('.pop-menu').forEach((m) => { m.hidden = true; }); pop.hidden = !was; });
       row.querySelector('[data-edit]').addEventListener('click', () => editClientDialog(ctx, c));
       const acc = row.querySelector('[data-access]');
       if (acc) acc.addEventListener('click', () => giveAccessDialog(ctx, c));
@@ -83,13 +80,13 @@ export async function renderClients(ctx, view, params = new URLSearchParams()) {
   }
   view.querySelectorAll('[data-ct]').forEach((b) => b.addEventListener('click', () => { state.tab = b.dataset.ct; draw(); }));
   view.querySelector('#cq').addEventListener('input', (e) => { state.q = e.target.value; draw(); });
-  view.addEventListener('click', (e) => { if (!e.target.closest('.menu-wrap')) view.querySelectorAll('.pop-menu').forEach((m) => { m.hidden = true; }); });
+  wireMenus(view);
   draw();
 }
 
 // Mensaje con los datos de acceso, listo para copiar o enviar por WhatsApp.
 function accessMessage(name, email, password) {
-  const link = location.href.split('#')[0];
+  const link = location.origin + location.pathname;
   return `Hola ${name.split(' ')[0]} 👋 Te comparto tu acceso a Real Coach, donde verás tus entrenamientos:\n\n${link}\n\nCorreo: ${email}\nContraseña: ${password}\n\nCuando entres, toca el menú del navegador y elige "Agregar a pantalla de inicio" para tenerla como una app.`;
 }
 function shareBox(msg) {
@@ -100,18 +97,15 @@ function shareBox(msg) {
       <a class="btn whatsapp" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">Enviar por WhatsApp</a>
     </div>`;
 }
-function wireShare(el, msg) {
-  const b = el.querySelector('[data-copy]');
-  if (b) b.addEventListener('click', async () => { try { await navigator.clipboard.writeText(msg); toast('Mensaje copiado'); } catch { toast('No se pudo copiar; selecciónalo a mano', 'err'); } });
-}
+const wireShare = (el, msg) => el.querySelector('[data-copy]').addEventListener('click', () => copyText(msg, 'Mensaje copiado'));
+const newPassword = () => 'Real' + Math.floor(1000 + Math.random() * 9000);
 
 function addClientDialog(ctx) {
-  const pw = 'Real' + Math.floor(1000 + Math.random() * 9000);
-  const m = openModal(`<div class="modal-head"><h2>Agregar cliente</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+  const m = openModal(`${modalHead('Agregar cliente')}
     <form class="modal-body form" id="f">
       <label>Nombre completo<input name="full_name" required placeholder="Ej: María López"></label>
       <label>Correo<input name="email" type="email" required placeholder="cliente@correo.com" autocomplete="off"></label>
-      <label>Contraseña<input name="password" required minlength="6" value="${pw}"></label>
+      <label>Contraseña<input name="password" required minlength="6" value="${newPassword()}"></label>
       <p class="muted small">Usa algo fácil de recordar. Tu cliente entrará con ese correo y esta contraseña.</p>
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Crear acceso</button></div>
     </form>`);
@@ -121,7 +115,7 @@ function addClientDialog(ctx) {
     // Si ya está importado sin acceso, crear otro cliente dejaría su historial aparte.
     const clients = ctx.cache.clients || await ctx.store.listClients();
     const twin = clients.find((c) => c.has_access === false && norm(c.full_name) === norm(fd.full_name));
-    if (twin && !confirm(`Ya tienes a ${twin.full_name} importado sin acceso a la app.\n\nSi es la misma persona, cancela y usa "Dar acceso" en su ficha para que conserve su historial y sus notas.\n\n¿Crear un cliente nuevo de todas formas?`)) return;
+    if (twin && !confirm(tr(`Ya tienes a ${twin.full_name} importado sin acceso a la app.\n\nSi es la misma persona, cancela y usa "Dar acceso" en su ficha para que conserve su historial y sus notas.\n\n¿Crear un cliente nuevo de todas formas?`))) return;
     const btn = e.target.querySelector('.btn.primary'); btn.disabled = true; btn.textContent = 'Creando…';
     try {
       await ctx.store.addClient(fd);
@@ -140,12 +134,11 @@ function addClientDialog(ctx) {
 
 // Cliente importado (sin acceso): crea su cuenta y conserva todo lo suyo.
 function giveAccessDialog(ctx, client) {
-  const pw = 'Real' + Math.floor(1000 + Math.random() * 9000);
-  const m = openModal(`<div class="modal-head"><h2>Dar acceso a la app</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+  const m = openModal(`${modalHead('Dar acceso a la app')}
     <form class="modal-body form" id="f">
       <p>${esc(client.full_name || '')} conservará sus entrenamientos, comentarios, fotos, notas privadas y programas asignados.</p>
       <label>Correo<input name="email" type="email" required placeholder="cliente@correo.com" autocomplete="off"></label>
-      <label>Contraseña<input name="password" required minlength="6" value="${pw}"></label>
+      <label>Contraseña<input name="password" required minlength="6" value="${newPassword()}"></label>
       <p class="muted small">Tu cliente entrará con ese correo y esta contraseña.</p>
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Dar acceso</button></div>
     </form>`);
@@ -175,7 +168,7 @@ function giveAccessDialog(ctx, client) {
 }
 
 function editClientDialog(ctx, client) {
-  const m = openModal(`<div class="modal-head"><h2>Datos del cliente</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+  const m = openModal(`${modalHead('Datos del cliente')}
     <form class="modal-body form" id="f">
       <label>Nombre<input name="full_name" required value="${esc(client.full_name || '')}"></label>
       <label>Notas privadas (solo tú las ves)<textarea name="notes" rows="4" placeholder="Lesiones, objetivos, horarios…">${esc(client.notes || '')}</textarea></label>
@@ -204,7 +197,6 @@ const TABS = [
   { key: 'biblioteca', label: 'Biblioteca', ic: 'book', w: 520 },
 ];
 const RAIL_KEY = 'realcoach-rail-open';
-const initialsOf = (name) => (name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join('');
 
 export async function renderClientArea(ctx, view, clientId, section, params) {
   view.innerHTML = `<div class="page wide"><p class="muted">Cargando…</p></div>`;
@@ -214,12 +206,12 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
   if (!client) { view.innerHTML = `<div class="page"><p>No encontré a este cliente.</p><a class="btn" href="#/">Volver</a></div>`; return; }
   const base = `#/cliente/${esc(clientId)}`;
   let tab = TABS.some((s) => s.key === (params.get('tab') || section)) ? (params.get('tab') || section) : '';
-  let open = (() => { try { return localStorage.getItem(RAIL_KEY) === '1'; } catch { return false; } })();
+  let open = ls.get(RAIL_KEY) === '1';
 
   view.innerHTML = `<div class="client-area ${open ? 'rail-open' : ''}">
     <nav class="crail" aria-label="Menú del cliente">
       <div class="crail-head">
-        <button class="crail-av" id="rail-av" title="${esc(client.full_name || '')}">${esc(initialsOf(client.full_name || client.email))}</button>
+        <button class="crail-av" id="rail-av" title="${esc(client.full_name || '')}">${esc(initials(client.full_name || client.email))}</button>
         <div class="crail-info">
           <div class="crail-name">${esc(client.full_name || client.email)}</div>
           <div id="rail-due"></div>
@@ -251,14 +243,13 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
   (async () => {
     try {
       const t = today();
-      const [ws, done] = await Promise.all([ctx.store.listWorkouts(clientId, addDays(t, -90), addDays(t, 120)), ctx.store.countCompleted ? ctx.store.countCompleted(clientId) : Promise.resolve(null)]);
+      const [ws, done] = await Promise.all([ctx.store.listWorkouts(clientId, addDays(t, -90), addDays(t, 120), { light: true }), ctx.store.countCompleted(clientId)]);
       const next = ws.find((w) => w.date >= t && w.kind !== 'rest' && !w.completed_at);
-      const rate = (n) => { const p = ws.filter((w) => w.kind !== 'rest' && w.date < t && w.date >= addDays(t, -n)); return p.length ? Math.round((p.filter((w) => w.completed_at).length / p.length) * 100) : null; };
       const due = !next ? '<span class="due none">Sin programación</span>' : next.date === t ? '<span class="due">Hoy</span>'
         : next.date === addDays(t, 1) ? '<span class="due">Mañana</span>' : `<span class="due later">${esc(fmtShort(next.date))}</span>`;
       view.querySelector('#rail-due').innerHTML = due;
-      view.querySelector('#rail-stats').innerHTML = `${done != null ? `<div>${icon('check', 14)} ${done.toLocaleString('es')} entrenamientos hechos</div>` : ''}
-        <div class="rates" title="Cumplimiento: 7 · 30 · 90 días">${icon('chart', 14)} ${[7, 30, 90].map((n) => { const r = rate(n); return `<b class="${r == null ? '' : r >= 70 ? 'good' : r >= 40 ? 'mid' : 'bad'}">${r == null ? '—' : r + '%'}</b>`; }).join(' ')}</div>
+      view.querySelector('#rail-stats').innerHTML = `<div>${icon('check', 14)} ${done.toLocaleString('es')} entrenamientos hechos</div>
+        <div class="rates" title="Cumplimiento: 7 · 30 · 90 días">${icon('chart', 14)} ${[7, 30, 90].map((n) => rateHTML(doneRate(ws, n, t))).join(' ')}</div>
         ${client.has_access === false ? '<div class="chip">Sin acceso a la app</div>' : ''}`;
     } catch { /* la cabecera es informativa */ }
   })();
@@ -287,7 +278,7 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
   view.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => setTab(tab === b.dataset.tab ? '' : b.dataset.tab)));
   const toggle = () => {
     open = !open; area.classList.toggle('rail-open', open);
-    try { localStorage.setItem(RAIL_KEY, open ? '1' : '0'); } catch { /* */ }
+    ls.set(RAIL_KEY, open ? '1' : '0');
     const tb = view.querySelector('#rail-toggle'); tb.textContent = open ? '‹' : '›'; tb.title = `${open ? 'Ocultar' : 'Mostrar'} etiquetas`;
   };
   view.querySelector('#rail-toggle').addEventListener('click', toggle);
@@ -308,8 +299,8 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
   view.querySelector('#edit-client').addEventListener('click', () => editClientDialog(ctx, client));
   view.querySelector('#guest-link').addEventListener('click', () => guestLinksDialog(ctx, client));
   // Si tiene un enlace de invitado activo, botón fijo para reenviarlo en cualquier momento.
-  if (ctx.store.listActiveGuestLinks) ctx.store.listActiveGuestLinks().then((ls) => {
-    const l = ls.find((x) => x.client_id === client.id); const b = view.querySelector('#rail-send');
+  ctx.store.listActiveGuestLinks().then((links) => {
+    const l = links.find((x) => x.client_id === client.id); const b = view.querySelector('#rail-send');
     if (!l || !b) return;
     b.title = `Enviar o copiar su enlace (activo hasta el ${fmtShort(l.end_date)})`; b.hidden = false;
     b.addEventListener('click', () => quickShareDialog(ctx, client, l));
@@ -319,12 +310,11 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
 
   // Atajos de la barra lateral (como TrueCoach: n = notas, m = cumplimiento, c = comentarios)
   const onKey = (e) => {
-    if (!document.body.contains(area)) { document.removeEventListener('keydown', onKey); return; }
     if (e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName || '') || document.querySelector('.modal-wrap')) return;
     const k = { n: 'notas', m: 'cumplimiento', c: 'comentarios' }[e.key];
     if (k) { e.preventDefault(); setTab(tab === k ? '' : k); }
   };
-  document.addEventListener('keydown', onKey);
+  listenWhile(area, document, 'keydown', onKey);
 
   if (tab) setTab(tab);
   await renderCalendar(ctx, view.querySelector('#cal'), client, params);
@@ -356,25 +346,14 @@ async function renderNotesPanel(ctx, root, client) {
     });
   };
   const changed = () => { draw(); window.dispatchEvent(new CustomEvent('rc-notes', { detail: { clientId: client.id, notes, from: 'panel' } })); };
-  const edit = (n) => {
-    const m = openModal(`<div class="modal-head"><h2>${n ? 'Editar nota' : 'Nueva nota'}</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
-      <form class="modal-body form" id="f"><label>Fecha<input type="date" name="due" required value="${esc(n ? n.due : today())}"></label>
-        <label>Nota<textarea name="body" rows="4" required>${esc(n ? n.body : '')}</textarea></label>
-        <div class="note-colors">${Object.entries(NOTE_COLORS).map(([k, v]) => `<label class="nc c-${k}" title="${v}"><input type="radio" name="color" value="${k}" ${(n ? n.color : 'green') === k ? 'checked' : ''}><span></span></label>`).join('')}</div>
-        <div class="modal-foot"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar</button></div></form>`);
-    m.el.querySelector('#f').addEventListener('submit', async (e) => {
-      e.preventDefault(); const f = e.target;
-      try {
-        const s = await ctx.store.saveNote({ ...(n ? { id: n.id } : {}), client_id: client.id, due: f.due.value, body: f.body.value.trim(), color: f.color.value });
-        notes = notes.filter((x) => x.id !== s.id).concat(s); m.close(); changed();
-      } catch (err) { toast(err.message, 'err'); }
-    });
-  };
+  const edit = (note) => noteDialog(ctx, client.id, {
+    note, title: note ? 'Editar nota' : 'Nueva nota',
+    onSaved: (n) => { notes = notes.filter((x) => x.id !== n.id).concat(n); changed(); },
+  });
   const onExt = (e) => {
-    if (!document.body.contains(root)) { window.removeEventListener('rc-notes', onExt); return; }
     if (e.detail.clientId === client.id && e.detail.from !== 'panel') { notes = e.detail.notes; draw(); }
   };
-  window.addEventListener('rc-notes', onExt);
+  listenWhile(root, window, 'rc-notes', onExt);
   draw();
 }
 
@@ -415,14 +394,14 @@ async function renderCompliance(ctx, root, client, params) {
   const N = Number(params.get('sem')) || 8;
   const t = today();
   const first = addDays(startOfWeek(t), -(N - 1) * 7);
-  const all = await ctx.store.listWorkouts(client.id, first, t);
+  const all = await ctx.store.listWorkouts(client.id, first, t, { light: true });
 
-  const draw = (all) => {
+  const draw = () => {
     const counted = all.filter((w) => w.kind !== 'rest' && (w.date < t || w.completed_at || w.missed_at));
     const weeks = Array.from({ length: N }, (_, i) => {
       const ws = addDays(first, i * 7);
-      const ls = counted.filter((w) => w.date >= ws && w.date <= addDays(ws, 6));
-      return { ws, done: ls.filter((w) => w.completed_at).length, missed: ls.filter((w) => !w.completed_at && w.missed_at).length, unlogged: ls.filter((w) => !w.completed_at && !w.missed_at).length };
+      const list = counted.filter((w) => w.date >= ws && w.date <= addDays(ws, 6));
+      return { ws, done: list.filter((w) => w.completed_at).length, missed: list.filter((w) => !w.completed_at && w.missed_at).length, unlogged: list.filter((w) => !w.completed_at && !w.missed_at).length };
     });
     const tot = weeks.reduce((a, w) => ({ done: a.done + w.done, missed: a.missed + w.missed, unlogged: a.unlogged + w.unlogged }), { done: 0, missed: 0, unlogged: 0 });
     const assigned = tot.done + tot.missed + tot.unlogged;
@@ -483,64 +462,15 @@ async function renderCompliance(ctx, root, client, params) {
       <p class="muted small">Cuenta solo días pasados (y hoy si ya está marcado). Los días de descanso no cuentan. "Sin registrar" = nadie marcó si se hizo o no.</p>
     </div>`;
 
-    root.querySelector('#copy-sum').addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(summary); toast('Resumen copiado'); } catch { toast(summary); }
-    });
+    root.querySelector('#copy-sum').addEventListener('click', () => copyText(summary, 'Resumen copiado'));
     root.querySelectorAll('.pend-row').forEach((row) => {
       const w = all.find((x) => x.id === row.dataset.id);
       const apply = async (status, reason) => {
-        try { Object.assign(w, await ctx.store.setStatus(w.id, status, reason)); draw(all); } catch (err) { toast(err.message, 'err'); }
+        try { Object.assign(w, await ctx.store.setStatus(w.id, status, reason)); draw(); } catch (err) { toast(err.message, 'err'); }
       };
       row.querySelector('[data-st]').addEventListener('click', () => apply('done'));
       row.querySelector('[data-miss]').addEventListener('change', (e) => { if (e.target.value) apply('missed', e.target.value); });
     });
-  };
-  draw(all);
-}
-
-// =====================================================================
-//  EQUIPO Y FOTOS
-// =====================================================================
-export async function renderPhotos(ctx, root, client, { isClient = false } = {}) {
-  const photos = await ctx.store.listPhotos(client.id);
-  const draw = () => {
-    root.innerHTML = `<div class="photos">
-      <div class="photo-up">
-        <label class="btn primary">${icon('cam', 18)} Subir fotos<input type="file" accept="image/*" multiple hidden id="pf"></label>
-        <input id="pcap" placeholder="${isClient ? 'Ej: máquina nueva del gimnasio' : 'Descripción (opcional), ej: gimnasio nuevo, máquina Smith'}">
-      </div>
-      <p class="muted small">${isClient ? 'Sube fotos de las máquinas o del gimnasio donde entrenas para que tu entrenador sepa con qué cuentas.' : 'Fotos del equipo y del gimnasio de tu cliente. Las puede subir él desde su app o tú desde aquí.'}</p>
-      ${photos.length ? `<div class="photo-grid">${photos.map((p) => `<figure class="photo" data-id="${esc(p.id)}">
-          ${p.url ? `<img src="${esc(p.url)}" alt="${esc(p.caption || 'Foto')}" loading="lazy">` : '<div class="photo-missing">Sin vista previa</div>'}
-          <figcaption><span class="pre">${esc(p.caption || '')}</span><small class="muted">${esc(fmtDateTime(p.created_at))}</small></figcaption>
-        </figure>`).join('')}</div>` : '<div class="empty"><p>Todavía no hay fotos.</p></div>'}
-    </div>`;
-    root.querySelector('#pf').addEventListener('change', async (e) => {
-      const files = [...e.target.files]; if (!files.length) return;
-      const cap = root.querySelector('#pcap').value.trim();
-      toast(`Subiendo ${files.length} foto${files.length > 1 ? 's' : ''}…`);
-      for (const f of files) {
-        try { const blob = await compressImage(f); const p = await ctx.store.uploadPhoto(client.id, blob, cap); photos.unshift(p); }
-        catch (err) { toast(err.message, 'err'); }
-      }
-      const fresh = await ctx.store.listPhotos(client.id); photos.splice(0, photos.length, ...fresh);
-      toast('Listo'); draw();
-    });
-    root.querySelectorAll('.photo').forEach((fig) => fig.addEventListener('click', () => {
-      const p = photos.find((x) => x.id === fig.dataset.id);
-      const m = openModal(`<div class="modal-head"><h2>${esc(fmtDateTime(p.created_at))}</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
-        <div class="modal-body">${p.url ? `<img class="photo-big" src="${esc(p.url)}" alt="">` : ''}
-          <label class="block">Descripción<textarea id="cap" rows="2">${esc(p.caption || '')}</textarea></label></div>
-        <div class="modal-foot"><button class="btn ghost danger-text" id="del">Eliminar</button><span class="spacer"></span>
-          <button class="btn ghost" data-close>Cerrar</button><button class="btn primary" id="sv">Guardar</button></div>`, { wide: true });
-      m.el.querySelector('#sv').addEventListener('click', async () => {
-        try { const u = await ctx.store.updatePhoto(p.id, m.el.querySelector('#cap').value.trim()); p.caption = u.caption; m.close(); draw(); } catch (err) { toast(err.message, 'err'); }
-      });
-      m.el.querySelector('#del').addEventListener('click', async () => {
-        if (!await confirmDialog('¿Eliminar esta foto?', 'Eliminar')) return;
-        try { await ctx.store.deletePhoto(p); photos.splice(photos.indexOf(p), 1); m.close(); draw(); } catch (err) { toast(err.message, 'err'); }
-      });
-    }));
   };
   draw();
 }
@@ -557,34 +487,40 @@ export async function renderLibrary(ctx, view) {
   const exercises = await ctx.store.listExercises();
   ctx.cache.exercises = exercises;
   const listEl = view.querySelector('#lib');
-  const draw = (q = '') => {
-    const nq = norm(q);
-    const rows = exercises.filter((e) => !nq || norm(e.name).includes(nq));
+  const searchEl = view.querySelector('#q');
+  const keys = new Map(exercises.map((e) => [e.id, norm(e.name)])); // para buscar sin recalcular en cada tecla
+  const draw = () => {
+    const q = searchEl.value.trim(); const nq = norm(q);
+    const rows = nq ? exercises.filter((e) => keys.get(e.id).includes(nq)) : exercises;
     const noVid = exercises.filter((e) => !e.video_url).length;
     listEl.innerHTML = (noVid ? `<p class="muted small">${noVid} de ${exercises.length} ejercicios todavía no tienen video.</p>` : '') +
       (rows.map((e) => `<div class="lib-row" data-id="${esc(e.id)}">
-        <button class="vid-dot ${e.video_url ? 'yes' : 'no'}" ${e.video_url ? `data-watch="${esc(e.id)}"` : 'disabled'} title="${e.video_url ? 'Ver video' : 'Sin video'}">${e.video_url ? '▶' : '–'}</button>
+        <button class="vid-dot ${e.video_url ? 'yes' : 'no'}" ${e.video_url ? 'data-watch' : 'disabled'} title="${e.video_url ? 'Ver video' : 'Sin video'}">${e.video_url ? '▶' : '–'}</button>
         <span class="grow lib-name">${esc(e.name)}</span>
         ${!e.video_url ? `<a class="btn sm ghost" target="_blank" rel="noopener" href="${esc(youtubeSearchUrl(e.name))}">Buscar en YouTube</a>
-          <button class="btn sm" data-addvid="${esc(e.id)}">+ Video</button>` : ''}
-        <button class="btn sm" data-edit="${esc(e.id)}">Editar</button></div>`).join('') || `<p class="muted">No hay resultados.</p>${q.trim() ? `<button class="btn" id="add-q">+ Agregar "${esc(q.trim())}" a la biblioteca</button>` : ''}`);
-    const open = (ex, focus) => exerciseDialog(ctx, ex, { focus, onSaved: upsert, onDeleted: (d) => { const k = exercises.findIndex((x) => x.id === d.id); if (k >= 0) exercises.splice(k, 1); draw(searchEl.value); } });
-    listEl.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => open(exercises.find((x) => x.id === b.dataset.edit))));
-    listEl.querySelectorAll('[data-addvid]').forEach((b) => b.addEventListener('click', () => open(exercises.find((x) => x.id === b.dataset.addvid), 'video')));
-    const addQ = listEl.querySelector('#add-q');
-    if (addQ) addQ.addEventListener('click', () => open({ name: q.trim(), video_url: '', notes: '' }, 'video'));
-    listEl.querySelectorAll('[data-watch]').forEach((b) => b.addEventListener('click', () => { const e = exercises.find((x) => x.id === b.dataset.watch); openVideoModal(e.video_url, e.name); }));
+          <button class="btn sm" data-addvid>+ Video</button>` : ''}
+        <button class="btn sm" data-edit>Editar</button></div>`).join('') || `<p class="muted">No hay resultados.</p>${q ? `<button class="btn" id="add-q">+ Agregar "${esc(q)}" a la biblioteca</button>` : ''}`);
   };
-  const searchEl = view.querySelector('#q');
-  // Al guardar, se actualiza la lista aquí mismo (sirve igual en la página y en el panel del cliente).
-  function upsert(saved) {
-    const k = exercises.findIndex((x) => x.id === saved.id);
-    if (k >= 0) exercises[k] = saved; else { exercises.push(saved); exercises.sort((a, b) => a.name.localeCompare(b.name)); }
-    ctx.cache.exercises = exercises; draw(searchEl.value);
-  }
+  // Al guardar o borrar, la lista se actualiza aquí mismo (sirve igual en la página y en el panel del cliente).
+  const put = (id, saved) => {
+    const k = exercises.findIndex((x) => x.id === id);
+    if (k >= 0) exercises.splice(k, 1);
+    if (saved) { exercises.push(saved); exercises.sort((a, b) => a.name.localeCompare(b.name)); keys.set(saved.id, norm(saved.name)); }
+    ctx.cache.exercises = exercises; draw();
+  };
+  const open = (ex, focus) => exerciseDialog(ctx, ex, { focus, onSaved: (saved) => put(saved.id, saved), onDeleted: (d) => put(d.id) });
+  const create = () => { const name = searchEl.value.trim(); open({ name, video_url: '', notes: '' }, name ? 'video' : undefined); };
+  listEl.addEventListener('click', (e) => {
+    if (e.target.closest('#add-q')) { create(); return; }
+    const row = e.target.closest('.lib-row'); if (!row) return;
+    const ex = exercises.find((x) => x.id === row.dataset.id);
+    if (e.target.closest('[data-edit]')) open(ex);
+    else if (e.target.closest('[data-addvid]')) open(ex, 'video');
+    else if (e.target.closest('[data-watch]')) openVideoModal(ex.video_url, ex.name);
+  });
+  searchEl.addEventListener('input', draw);
+  view.querySelector('#new-ex').addEventListener('click', create);
   draw();
-  searchEl.addEventListener('input', (e) => draw(e.target.value));
-  view.querySelector('#new-ex').addEventListener('click', () => exerciseDialog(ctx, { name: searchEl.value || '', video_url: '', notes: '' }, { onSaved: upsert, focus: searchEl.value ? 'video' : undefined }));
 }
 
 // =====================================================================

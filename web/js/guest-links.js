@@ -1,18 +1,18 @@
 // Enlaces de invitado (lado del ENTRENADOR): crear, compartir y desactivar.
 import { inSpanish } from './i18n.js';
-import { esc, today, addDays, fmtShort, fmtLong, fmtDateTime, norm, toast, openModal, confirmDialog } from './util.js';
+import { esc, today, addDays, daysBetween, fmtShort, fmtLong, fmtDateTime, norm, toast, openModal, modalHead, copyText, confirmDialog } from './util.js';
 
-const linkUrl = (token) => `${location.href.split('#')[0]}#/invitado/${token}`;
+const linkUrl = (token) => `${location.origin}${location.pathname}#/invitado/${token}`;
 const first = (name) => (name || '').trim().split(/\s+/)[0] || '';
 
-export function linkState(l) {
+function linkState(l) {
   if (l.revoked_at) return { key: 'off', text: 'Desactivado' };
   if (today() > l.end_date) return { key: 'old', text: 'Vencido' };
   return { key: 'on', text: 'Activo' };
 }
 
 // El mensaje va para el cliente: siempre en español, aunque la app esté en inglés.
-export function guestMessage(name, l) { return inSpanish(() => guestMessageEs(name, l)); }
+function guestMessage(name, l) { return inSpanish(() => guestMessageEs(name, l)); }
 function guestMessageEs(name, l) {
   const range = l.start_date === l.end_date ? `del ${fmtShort(l.start_date)}` : `del ${fmtShort(l.start_date)} al ${fmtShort(l.end_date)}`;
   return `Hola ${first(name)} 👋 Aquí tienes tus entrenamientos ${range}:\n\n${linkUrl(l.token)}\n\nÁbrelo y listo, no necesitas usuario ni contraseña. Ahí puedes ver los videos y anotar lo que hiciste. El enlace funciona hasta el ${fmtLong(l.end_date)}.`;
@@ -32,9 +32,8 @@ function shareHTML(client, l) {
     <p class="muted small">"Enviar por correo" abre tu app de correo con el mensaje listo${client.email ? ` para ${esc(client.email)}` : ''}.</p>`;
 }
 function wireShareBox(root, client, l) {
-  const copy = async (txt, ok) => { try { await navigator.clipboard.writeText(txt); toast(ok); } catch { toast('No se pudo copiar; selecciónalo a mano', 'err'); } };
-  root.querySelector('[data-copy-msg]').addEventListener('click', () => copy(guestMessage(client.full_name, l), 'Mensaje copiado'));
-  root.querySelector('[data-copy-link]').addEventListener('click', () => copy(linkUrl(l.token), 'Enlace copiado'));
+  root.querySelector('[data-copy-msg]').addEventListener('click', () => copyText(guestMessage(client.full_name, l), 'Mensaje copiado'));
+  root.querySelector('[data-copy-link]').addEventListener('click', () => copyText(linkUrl(l.token), 'Enlace copiado'));
 }
 
 // Rango de fechas con atajos (fin de semana, 1 semana, 2 semanas, fiestas).
@@ -61,8 +60,7 @@ function checkRange(fd) {
   if (!fd.start || !fd.end) throw new Error('Pon las dos fechas.');
   if (fd.end < fd.start) throw new Error('La fecha final no puede ser antes de la inicial.');
   if (fd.end < today()) throw new Error('La fecha final ya pasó.');
-  const days = Math.round((new Date(fd.end) - new Date(fd.start)) / 86400000);
-  if (days > 92) throw new Error('Un enlace puede durar hasta 3 meses.');
+  if (daysBetween(fd.start, fd.end) > 92) throw new Error('Un enlace puede durar hasta 3 meses.');
 }
 
 function doneStep(m, ctx, client, l, isNew) {
@@ -80,7 +78,7 @@ function doneStep(m, ctx, client, l, isNew) {
 
 // Reenviar el enlace activo en un clic (desde la lista de clientes o su ficha).
 export function quickShareDialog(ctx, client, l) {
-  const m = openModal(`<div class="modal-head"><h2>Enviar enlace · ${esc(first(client.full_name))}</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+  const m = openModal(`${modalHead(`Enviar enlace · ${esc(first(client.full_name))}`)}
     <div class="modal-body">
       <p class="muted">Enlace activo del ${esc(fmtShort(l.start_date))} al ${esc(fmtShort(l.end_date))}. ${l.opened_count ? `Lo ha abierto ${l.opened_count} ${l.opened_count === 1 ? 'vez' : 'veces'}.` : 'Aún no lo abre.'}
         Es siempre el mismo enlace: lo que programes en esas fechas le aparece solo.</p>
@@ -94,7 +92,7 @@ export function quickShareDialog(ctx, client, l) {
 export function newGuestDialog(ctx) {
   const t = today();
   const clients = (ctx.cache.clients || []).filter((c) => c.active !== false);
-  const m = openModal(`<div class="modal-head"><h2>Invitado temporal</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+  const m = openModal(`${modalHead('Invitado temporal')}
     <form class="modal-body form" id="f">
       <p class="muted">Para quien no tiene usuario: le mandas un enlace y ve sus entrenamientos de esas fechas, sin registrarse.</p>
       <label>Nombre<input name="full_name" required list="guest-names" placeholder="Ej: Andrea Mora" autocomplete="off"></label>
@@ -134,7 +132,7 @@ export function newGuestDialog(ctx) {
 // Enlaces de un cliente (desde su ficha o el menú ⋯ de la lista).
 export async function guestLinksDialog(ctx, client) {
   const t = today();
-  const m = openModal(`<div class="modal-head"><h2>Enlace de invitado · ${esc(first(client.full_name))}</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+  const m = openModal(`${modalHead(`Enlace de invitado · ${esc(first(client.full_name))}`)}
     <div class="modal-body"><p class="muted">Cargando…</p></div>`, { wide: true });
   let links;
   try { links = await ctx.store.listGuestLinks(client.id); }

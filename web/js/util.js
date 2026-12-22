@@ -7,6 +7,9 @@ export const esc = (s) =>
 export const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Math.random().toString(36).slice(2) + Date.now().toString(36));
 
+export const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+export const initials = (name) => (name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join('');
+
 // ---------- Fechas (siempre como texto AAAA-MM-DD, en hora local) ----------
 const pad = (n) => String(n).padStart(2, '0');
 export const toDateStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -117,7 +120,7 @@ export const norm = (s) => String(s || '').trim().toLowerCase().normalize('NFD')
 // Prescripción en texto libre ("4 sets x 10 reps / pausa abajo").
 // Los entrenamientos antiguos tenían campos separados: se convierten a texto.
 export function itemRx(it) {
-  if (it.rx != null) return it.rx;
+  if (it.rx !== null && it.rx !== undefined) return it.rx;
   if (it.kind === 'circuit') return it.notes || '';
   const lines = [];
   const p = prescription(it);
@@ -157,6 +160,14 @@ export function workoutStatus(w) {
   return { key: 'pending', text: 'Pendiente' };
 }
 
+// % de entrenamientos hechos en los últimos n días (null si no había nada programado).
+export function doneRate(workouts, n, t = today()) {
+  const from = addDays(t, -n);
+  const p = workouts.filter((w) => w.kind !== 'rest' && w.date < t && w.date >= from);
+  return p.length ? Math.round((p.filter((w) => w.completed_at).length / p.length) * 100) : null;
+}
+export const rateHTML = (r, none = '') => (r === null ? `<b class="${none}">—</b>` : `<b class="${r >= 70 ? 'good' : r >= 40 ? 'mid' : 'bad'}">${r}%</b>`);
+
 // Achica una foto en el navegador antes de subirla (máx. 1600 px, JPEG).
 export function compressImage(file, max = 1600, quality = 0.82) {
   return new Promise((resolve, reject) => {
@@ -194,6 +205,8 @@ export function exerciseHistory(workouts, name, beforeWorkoutId, limit = 5) {
   return out;
 }
 
+export const themeBtn = () => `<button class="theme-btn" id="theme" title="Cambiar entre modo oscuro y claro">${document.body.classList.contains('dark') ? '☀' : '☾'}</button>`;
+
 // ---------- Avisos y ventanas ----------
 export function toast(msg, kind = 'ok') {
   let box = document.getElementById('toasts');
@@ -206,15 +219,42 @@ export function toast(msg, kind = 'ok') {
   setTimeout(() => t.remove(), 3100);
 }
 
-export function openModal(html, { wide = false, onClose, backdrop = true } = {}) {
+export async function copyText(txt, ok) {
+  try { await navigator.clipboard.writeText(txt); toast(ok); }
+  catch { toast('No se pudo copiar; selecciónalo a mano', 'err'); }
+}
+
+// Encabezado de una ventana: título, línea gris opcional y ✕.
+export const modalHead = (title, sub = '') => `<div class="modal-head">${sub ? `<div><h2>${title}</h2><div class="muted small">${sub}</div></div>` : `<h2>${title}</h2>`}<button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>`;
+
+// Escucha algo general (teclado, tamaño de la ventana…) solo mientras esa parte de la pantalla exista.
+// Sin esto, cada calendario que abres se queda guardado en memoria al salir.
+const listeners = new Set();
+export function dropOldListeners() {
+  for (const l of listeners) if (!l.root.isConnected) { l.target.removeEventListener(l.type, l.run); listeners.delete(l); }
+}
+export function listenWhile(root, target, type, fn) {
+  dropOldListeners();
+  const run = (e) => { if (root.isConnected) fn(e); };
+  target.addEventListener(type, run); listeners.add({ root, target, type, run });
+}
+
+export function openModal(html, { wide = false, onClose } = {}) {
   const wrap = document.createElement('div');
   wrap.className = 'modal-wrap';
   wrap.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div>`;
   document.body.appendChild(wrap);
   document.body.classList.add('no-scroll');
-  const close = () => { wrap.remove(); if (!document.querySelector('.modal-wrap')) document.body.classList.remove('no-scroll'); onClose && onClose(); };
-  wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) wrap.dataset.down = '1'; });
-  wrap.addEventListener('mouseup', (e) => { if (backdrop && e.target === wrap && wrap.dataset.down) close(); wrap.dataset.down = ''; });
+  const close = () => {
+    window.removeEventListener('hashchange', close);
+    wrap.remove();
+    if (!document.querySelector('.modal-wrap')) document.body.classList.remove('no-scroll');
+    if (onClose) onClose();
+  };
+  window.addEventListener('hashchange', close); // al ir a otra pantalla (enlace o botón Atrás) no queda abierta encima
+  let down = false; // solo cierra si el clic empieza y termina fuera de la ventana
+  wrap.addEventListener('mousedown', (e) => { down = e.target === wrap; });
+  wrap.addEventListener('mouseup', (e) => { if (down && e.target === wrap) close(); down = false; });
   wrap.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
   return { el: wrap.querySelector('.modal'), close };
 }
@@ -232,7 +272,7 @@ export function confirmDialog(msg, okText = 'Sí, continuar', danger = true) {
 export function openVideoModal(url, title = '') {
   const v = videoInfo(url);
   if (!v) { window.open(url, '_blank', 'noopener'); return; }
-  openModal(`<div class="modal-head"><h2>${esc(title || 'Video')}</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+  openModal(`${modalHead(esc(title || 'Video'))}
     <div class="modal-body"><div class="video-frame"><iframe src="${esc(v.embed)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
     <a class="small" href="${esc(url)}" target="_blank" rel="noopener">Abrir en YouTube</a></div>`, { wide: true });
 }
@@ -249,7 +289,6 @@ const ICONS = {
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
   plus: '<circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
-  grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
   move: '<path d="M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3"/>',
   bookmark: '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
   battery: '<rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2M6 10v4M10 10v4"/>',
@@ -270,11 +309,23 @@ const ICONS = {
   minus: '<path d="M5 12h14"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
-  dumbbell: '<path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11"/>',
 };
 export const icon = (k, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k] || ''}</svg>`;
 
 // Altura automática de los cuadros de texto (como una celda que crece).
-export function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = (ta.scrollHeight + 2) + 'px'; }
+export function autoGrow(...tas) {
+  for (const ta of tas) ta.style.height = 'auto';
+  const h = tas.map((ta) => ta.scrollHeight + 2); // se mide todo junto para que el navegador calcule una sola vez
+  tas.forEach((ta, i) => { ta.style.height = h[i] + 'px'; });
+}
 
-export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+// Menús "⋯": abre el de una fila y cierra los demás.
+export function wireMenus(view) {
+  const closeAll = () => view.querySelectorAll('.pop-menu').forEach((m) => { m.hidden = true; });
+  view.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-more]');
+    if (b) { const pop = b.parentElement.querySelector('.pop-menu'); const was = pop.hidden; closeAll(); pop.hidden = !was; }
+    else if (!e.target.closest('.menu-wrap')) closeAll();
+  });
+}
+

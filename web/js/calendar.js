@@ -2,46 +2,63 @@
 // tira superior de cada día (⊕ · nota · número), burbuja de acciones al pasar
 // el cursor por un día vacío, casillas para seleccionar y barra de acciones,
 // edición dentro de la celda y atajos de teclado.
-// La misma parrilla se usa para un programa (P = { program, onChange }): ahí el
+// La misma parrilla se usa para un programa (P = { program }): ahí el
 // "día N" se dibuja como una fecha ficticia que empieza un lunes (2001-01-01).
 import {
-  esc, uid, today, addDays, startOfWeek, daysBetween, fmtShort, fmtDateTime, dayNum, monthName,
-  computeLabels, itemRx, parseSets, youtubeSearchUrl, norm, workoutStatus, MISS_REASONS,
-  toast, openModal, confirmDialog, openVideoModal, icon, autoGrow,
+  esc, uid, today, toDateStr, addDays, startOfWeek, daysBetween, fmtShort, fmtDateTime, dayNum, monthName,
+  cap, computeLabels, itemRx, parseSets, youtubeSearchUrl, norm, workoutStatus, MISS_REASONS,
+  toast, openModal, modalHead, confirmDialog, openVideoModal, icon, autoGrow, listenWhile,
 } from './util.js';
+import { ls } from './ls.js';
 import { exerciseDialog } from './exercise-dialog.js';
 
 const CLIP_KEY = 'realcoach-clipboard';
 const PREF_KEY = 'realcoach-cal-prefs';
-export const DAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+const DAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const PROG_BASE = '2001-01-01';
-export const NOTE_COLORS = { red: 'Rojo', orange: 'Naranja', yellow: 'Amarillo', green: 'Verde', blue: 'Azul', purple: 'Morado' };
+const NOTE_COLORS = { red: 'Rojo', orange: 'Naranja', yellow: 'Amarillo', green: 'Verde', blue: 'Azul', purple: 'Morado' };
 
 // ---------- Portapapeles (copiar / cortar / pegar, también entre clientes) ----------
-export const clip = {
-  get() {
-    let c; try { c = JSON.parse(localStorage.getItem(CLIP_KEY)); } catch { c = null; }
-    if (!c) return null;
-    if (c.type === 'workout') return { type: 'multi', label: c.label, data: [{ offset: 0, ...c.data }] };
-    if (c.type === 'week') return { type: 'multi', label: c.label, data: c.data };
-    return c;
-  },
-  set(v) { try { localStorage.setItem(CLIP_KEY, JSON.stringify(v)); } catch { /* */ } },
-  clear() { try { localStorage.removeItem(CLIP_KEY); } catch { /* */ } },
+const clip = {
+  get() { try { return JSON.parse(ls.get(CLIP_KEY)); } catch { return null; } },
+  set(v) { ls.set(CLIP_KEY, JSON.stringify(v)); },
+  clear() { ls.del(CLIP_KEY); },
 };
-const prefs = {
-  get() { try { return { size: '', truncate: false, results: true, comments: true, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { return { size: '', truncate: false, results: true, comments: true }; } },
-  set(p) { try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* */ } },
-};
+const PREFS = { size: '', truncate: false, results: true, comments: true };
+const loadPrefs = () => { try { return { ...PREFS, ...JSON.parse(ls.get(PREF_KEY)) }; } catch { return { ...PREFS }; } };
+const savePrefs = (p) => ls.set(PREF_KEY, JSON.stringify(p));
 
-export function normItem(it) {
+function normItem(it) {
   return { id: it.id || uid(), kind: it.kind || 'exercise', name: it.name || '', video_url: it.video_url || '', rx: itemRx(it), linked: !!it.linked };
 }
-export const cleanCopy = (w) => ({
+const cleanCopy = (w) => ({
   kind: w.kind || 'workout', title: w.title || '', notes: w.notes || '', warmup: w.warmup || '', cooldown: w.cooldown || '',
   items: (w.items || []).map((it) => ({ ...normItem(it), id: uid() })),
 });
-export function libraryMap(exercises) { const m = new Map(); for (const e of exercises) m.set(norm(e.name), e); return m; }
+// Ventana de una nota privada: la usan el marcador del calendario y el panel "Notas".
+// Con `date` la fecha es fija; sin ella, se elige.
+export function noteDialog(ctx, clientId, { note, date, title, sub, onSaved, onDeleted }) {
+  const m = openModal(`${modalHead(title, sub)}
+    <form class="modal-body form" id="f">
+      ${date ? '' : `<label>Fecha<input type="date" name="due" required value="${esc(note ? note.due : today())}"></label>
+      <label>Nota`}<textarea name="body" rows="4" required${date ? ' placeholder="Ej: Ph20 · inicio de fase"' : ''}>${esc(note ? note.body : '')}</textarea>${date ? '' : '</label>'}
+      <div class="note-colors">${Object.entries(NOTE_COLORS).map(([k, v]) => `<label class="nc c-${k}" title="${v}"><input type="radio" name="color" value="${k}" ${(note ? note.color : 'green') === k ? 'checked' : ''}><span></span></label>`).join('')}</div>
+      <div class="modal-foot">${note && onDeleted ? '<button type="button" class="btn ghost danger" data-del>Eliminar</button><span class="spacer"></span>' : ''}
+        <button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar</button></div></form>`);
+  const f = m.el.querySelector('#f');
+  if (date) f.body.focus();
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const saved = await ctx.store.saveNote({ ...(note ? { id: note.id } : {}), client_id: clientId, due: date || f.due.value, body: f.body.value.trim(), color: f.color.value });
+      m.close(); onSaved(saved);
+    } catch (err) { toast(err.message, 'err'); }
+  });
+  const del = m.el.querySelector('[data-del]');
+  if (del) del.addEventListener('click', async () => {
+    try { await ctx.store.deleteNote(note.id); m.close(); onDeleted(note); } catch (err) { toast(err.message, 'err'); }
+  });
+}
 export const firstName = (c) => ((c && (c.full_name || c.email)) || 'Cliente').split(' ')[0];
 
 // ---------- Hilos de comentarios ----------
@@ -87,23 +104,34 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   const toD = (day) => addDays(PROG_BASE, day - 1);
   const toDay = (date) => daysBetween(PROG_BASE, date) + 1;
   const t = isProg ? '1900-01-01' : today();
-  const pf = prefs.get();
+  const pf = loadPrefs();
 
   // Rango cargado (en el cliente se amplía al desplazarse, como TrueCoach).
   const anchor = params.get('d') || t;
   let start = isProg ? PROG_BASE : addDays(startOfWeek(anchor), -21);
   let nWeeks = isProg ? 1 : 9;
-  const [loaded, exercises, notesList] = await Promise.all([
-    isProg ? ctx.store.listProgramWorkouts(P.program.id).then((l) => l.map((w) => ({ ...w, date: toD(w.day) })))
-      : ctx.store.listWorkouts(clientId, start, addDays(start, nWeeks * 7 - 1)),
-    ctx.cache.exercises ? Promise.resolve(ctx.cache.exercises) : ctx.store.listExercises(),
-    isProg || !ctx.store.listNotes ? Promise.resolve([]) : ctx.store.listNotes(clientId).catch(() => []),
+  const load = (from, to) => Promise.all([ctx.store.listWorkouts(clientId, from, to), ctx.store.listCommentsBetween(clientId, from, to)]);
+  // La biblioteca solo hace falta al editar: el calendario aparece sin esperarla.
+  const lib = new Map(); // nombre sin tildes ni mayúsculas → ejercicio
+  let exercises = [];
+  let libReady = false;
+  const library = (ctx.cache.exercises ? Promise.resolve(ctx.cache.exercises) : ctx.store.listExercises()).then((list) => {
+    ctx.cache.exercises = exercises = list;
+    for (const e of list) lib.set(norm(e.name), e);
+    libReady = true;
+  });
+  library.then(() => root.querySelectorAll('.ed-item').forEach((el) => { // si ya estaba editando
+    const plus = el.querySelector('[data-newex]'); if (plus) plus.hidden = !isNewName(el.querySelector('.ed-name').value);
+  })).catch((err) => toast(err.message, 'err'));
+  const isNewName = (name) => libReady && !!name.trim() && !lib.has(norm(name));
+
+  const [[workouts, firstComments], firstNotes] = await Promise.all([
+    isProg ? ctx.store.listProgramWorkouts(P.program.id).then((l) => [l.map((w) => ({ ...w, date: toD(w.day) })), []])
+      : load(start, addDays(start, nWeeks * 7 - 1)),
+    isProg ? [] : ctx.store.listNotes(clientId).catch(() => []),
   ]);
-  const workouts = loaded;
-  let notes = notesList;
-  ctx.cache.exercises = exercises;
-  let comments = isProg ? [] : await ctx.store.listComments(workouts.map((w) => w.id));
-  const lib = libraryMap(exercises);
+  let comments = firstComments;
+  let notes = firstNotes;
   if (isProg) nWeeks = Math.max(P.program.weeks || 1, ...workouts.map((w) => Math.ceil(w.day / 7)));
   const statusOf = (w) => (isProg ? (w.kind === 'rest' ? { key: 'rest', text: 'Descanso' } : { key: 'pending', text: '' }) : workoutStatus(w));
 
@@ -120,18 +148,14 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       const { date, ...r } = w;
       const out = await ctx.store.saveProgramWorkout({ ...r, program_id: P.program.id, day: toDay(date) });
       if (P.program.sync_enabled && w.id) await ctx.store.syncProgramWorkout(out);
-      if (P.onChange) P.onChange();
       return fromProg(out);
     },
     async saveMany(list) {
-      const out = await ctx.store.saveProgramWorkouts(list.map(({ date, ...r }) => ({ ...r, program_id: P.program.id, day: toDay(date) })));
-      if (P.onChange) P.onChange();
-      return out.map(fromProg);
+      return (await ctx.store.saveProgramWorkouts(list.map(({ date, ...r }) => ({ ...r, program_id: P.program.id, day: toDay(date) })))).map(fromProg);
     },
     async del(id) {
       if (P.program.sync_enabled) await ctx.store.syncProgramWorkout({ id }, true);
       await ctx.store.deleteProgramWorkout(id);
-      if (P.onChange) P.onChange();
     },
   } : {
     save: (w) => ctx.store.saveWorkout(w),
@@ -139,11 +163,15 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     del: (id) => ctx.store.deleteWorkout(id),
   };
 
-  const byDate = () => { const m = {}; for (const w of workouts) (m[w.date] = m[w.date] || []).push(w); for (const k in m) m[k].sort((a, b) => (a.position || 0) - (b.position || 0)); return m; };
+  const byDate = () => {
+    const m = {};
+    for (const w of workouts) (m[w.date] = m[w.date] || []).push(w);
+    for (const k in m) m[k].sort((a, b) => (a.position || 0) - (b.position || 0));
+    return m;
+  };
   const commentsFor = (wid, itemId) => comments.filter((c) => c.workout_id === wid && (itemId === undefined || (c.item_id || null) === (itemId || null)));
   const noteOn = (date) => notes.find((n) => n.due === date);
   const draftsIn = (ws) => { const we = addDays(ws, 6); return workouts.filter((w) => w.draft && w.date >= ws && w.date <= we); };
-  const hasDrafts = (ws) => draftsIn(ws).length > 0;
   const end = () => addDays(start, nWeeks * 7 - 1);
 
   // ---------- Estructura fija: barra superior + zona con desplazamiento ----------
@@ -166,12 +194,26 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
         </div></span>
     </div>`}
     <div class="calx ${isProg ? 'prog' : ''} size-${pf.size || 'n'} ${pf.truncate && !isProg ? 'truncate' : ''}">
-      <div class="calx-inner"></div>
+      <div class="calx-inner">
+        ${isProg ? '' : '<button class="load-more" data-more="-1">Cargar semanas anteriores</button>'}
+        <div class="cal-dayheads">${DAYS.map((d) => `<span>${isProg ? '' : d.toUpperCase()}</span>`).join('')}</div>
+        ${isProg ? '<button class="btn add-week" data-addweek>+ Añadir semana</button>' : '<button class="load-more" data-more="1">Cargar semanas siguientes</button>'}
+      </div>
     </div>
     <div class="sel-bar" hidden></div>`;
   const scroller = root.querySelector('.calx');
   const inner = root.querySelector('.calx-inner');
   const selBar = root.querySelector('.sel-bar');
+  // En computadora se desplaza la parrilla; en el teléfono (días en lista) y en programas, la página entera.
+  const phone = matchMedia('(max-width: 600px)');
+  const scrollEl = () => (isProg || phone.matches ? document.scrollingElement : scroller);
+  const barHeight = () => document.querySelector('.topbar').offsetHeight;
+  // Zona donde se ve el calendario, sin lo que queda fijo arriba.
+  const view = () => {
+    if (scrollEl() === scroller) { const r = scroller.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }
+    const nav = root.querySelector('.cal-nav');
+    return { top: barHeight() + (nav && phone.matches ? nav.offsetHeight : 0), bottom: window.innerHeight };
+  };
 
   // ---------- Tarjeta en modo lectura ----------
   function groups(items) {
@@ -248,7 +290,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
           <div class="ed-item-top">
             <span class="ed-lbl">${labels[i]})</span>
             <span class="ac-wrap"><input class="ed-name" value="${esc(it.name)}" placeholder="${it.kind === 'circuit' ? 'Nombre del circuito (ej. Circuito A)' : 'Ejercicio (obligatorio)'}" autocomplete="off"></span>
-            ${it.kind === 'exercise' ? `<button class="tc-ico ac-plus" data-newex title="Agregar a la biblioteca" ${it.name.trim() && !lib.has(norm(it.name)) ? '' : 'hidden'}>+</button>` : ''}
+            ${it.kind === 'exercise' ? `<button class="tc-ico ac-plus" data-newex title="Agregar a la biblioteca" ${isNewName(it.name) ? '' : 'hidden'}>+</button>` : ''}
             <button class="tc-ico ${hasVid ? 'has' : ''}" data-vid title="${hasVid ? 'Ver video' : 'Agregar video'}">${icon('play', 14)}</button>
             <button class="tc-ico" data-up title="Subir" ${i === 0 ? 'disabled' : ''}>↑</button>
             <button class="tc-ico" data-down title="Bajar" ${last ? 'disabled' : ''}>↓</button>
@@ -287,9 +329,8 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   }
 
   // ---------- Burbuja de acciones de un día ----------
-  function bubbleHTML(date) {
-    const c = clip.get();
-    return `<div class="day-bubble" data-bubble-for="${date}">
+  function bubbleHTML(date, c) {
+    return `<div class="day-bubble ${bubbleDate === date ? 'open' : ''}" data-bubble-for="${date}">
       <button data-new="workout" title="Nuevo entrenamiento">${icon('plus', 18)}<span>Entreno</span></button>
       <button data-new="rest" title="Día de descanso">${icon('battery', 18)}<span>Descanso</span></button>
       <button data-new="paste" title="${c ? 'Pegar: ' + esc(c.label) : 'Nada copiado'}" ${c ? '' : 'disabled'}>${icon('paste', 18)}<span>Pegar</span></button>
@@ -298,50 +339,71 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   }
 
   // ---------- Dibujo de la parrilla ----------
+  // Cada semana es una sección. draw() arma el HTML de todas, pero solo cambia en
+  // pantalla las que quedaron distintas: editar un día no vuelve a dibujar el resto.
+  const weeks = new Map(); // lunes de la semana → { el, html }
+  const lastBtn = inner.lastElementChild;
+  // Si algo se marcó directo en pantalla (casilla, día activo), esa semana se redibuja la próxima vez.
+  const touched = (el) => { const wk = weeks.get(el.closest('.cal-week').dataset.ws); if (wk) wk.html = ''; };
+
+  function dayHTML(date, i, list, clipboard) {
+    const isNewHere = editing && editing.isNew && editing.draft.date === date;
+    const empty = !list.length && !isNewHere;
+    const cards = list.map((w) => (editing && !editing.isNew && editing.draft.id === w.id ? editCard() : viewCard(w))).join('') + (isNewHere ? editCard() : '');
+    const n = noteOn(date);
+    const d = dayNum(date);
+    const num = isProg ? `Día ${toDay(date)}` : `${d === 1 ? cap(monthName(date).slice(0, 3)) + ' ' : ''}<span class="dn">${d}</span>`;
+    return `<div class="cal-day ${date === t ? 'is-today' : ''} ${date < t ? 'is-past' : ''} ${empty ? 'is-empty' : ''} ${date === activeDate ? 'is-active' : ''}" data-date="${date}">
+      <div class="day-top">
+        ${isProg ? '' : `<span class="dname">${DAYS[i]}</span>`}
+        <button class="day-ico add" data-bubble="${date}" title="Agregar">${icon('plus', 15)}</button>
+        ${isProg ? '' : `<button class="day-ico note ${n ? 'has c-' + esc(n.color || 'green') : ''}" data-note="${date}" title="${n ? esc(n.body) : 'Agregar nota'}">${icon('bookmark', 14)}</button>`}
+        <button class="day-num" data-activeday="${date}" title="Elegir este día">${num}</button>
+      </div>
+      ${empty || bubbleDate === date ? bubbleHTML(date, clipboard) : ''}
+      <div class="cal-cards">${cards}</div>
+    </div>`;
+  }
+  function weekHTML(ws, wk, map, clipboard) {
+    const nd = isProg ? 0 : draftsIn(ws).length;
+    return `${isProg ? `<div class="prog-week-lbl">Semana ${wk + 1}</div>` : ''}${nd ? `<div class="week-drafts"><span class="chip draft">Borrador</span>
+        <span>${nd === 1 ? '1 entrenamiento sin publicar' : `${nd} entrenamientos sin publicar`}. ${esc(firstName(client))} todavía no ${nd === 1 ? 'lo' : 'los'} ve.</span>
+        <span class="spacer"></span><button class="btn sm primary" data-publish="${ws}">Publicar semana</button></div>` : ''}
+      <div class="cal-row">${DAYS.map((_, i) => { const date = addDays(ws, i); return dayHTML(date, i, map[date] || [], clipboard); }).join('')}</div>`;
+  }
   function draw() {
-    const keepTop = scroller.scrollTop; const keepLeft = scroller.scrollLeft;
-    const map = byDate();
+    // Al abrir o cerrar el editor cambian los anchos y con ellos el alto de las semanas de arriba:
+    // la semana en la que estás trabajando se queda en el mismo lugar de la pantalla.
+    const hold = weeks.size ? weeks.get(holdWeek()) : null;
+    const y = hold && hold.el.getBoundingClientRect().top;
+    // La columna del día que se edita se ensancha en todas las semanas.
     const ei = editing ? daysBetween(startOfWeek(editing.draft.date), editing.draft.date) : -1;
-    const cols = Array.from({ length: 7 }, (_, i) => (i === ei ? 'minmax(320px, 2.4fr)' : 'minmax(0, 1fr)')).join(' ');
-    const weeks = [];
+    inner.style.setProperty('--cols', DAYS.map((_, i) => (i === ei ? 'minmax(320px, 2.4fr)' : 'minmax(0, 1fr)')).join(' '));
+    const map = byDate(); const clipboard = clip.get();
+    const keep = new Set();
     for (let wk = 0; wk < nWeeks; wk++) {
-      const ws = addDays(start, wk * 7);
-      const cells = Array.from({ length: 7 }, (_, i) => {
-        const date = addDays(ws, i);
-        const list = map[date] || [];
-        const isNewHere = editing && editing.isNew && editing.draft.date === date;
-        const empty = !list.length && !isNewHere;
-        const cards = list.map((w) => (editing && !editing.isNew && editing.draft.id === w.id ? editCard() : viewCard(w))).join('') + (isNewHere ? editCard() : '');
-        const n = noteOn(date);
-        const num = isProg ? `Día ${toDay(date)}` : `${dayNum(date) === 1 ? monthName(date).slice(0, 3).replace(/^./, (x) => x.toUpperCase()) + ' ' : ''}<span class="dn">${dayNum(date)}</span>`;
-        return `<div class="cal-day ${date === t ? 'is-today' : ''} ${date < t ? 'is-past' : ''} ${empty ? 'is-empty' : ''} ${date === activeDate ? 'is-active' : ''}" data-date="${date}">
-          <div class="day-top">
-            ${isProg ? '' : `<span class="dname">${DAYS[i]}</span>`}
-            ${empty ? '' : `<button class="day-ico" data-bubble="${date}" title="Agregar">${icon('plus', 15)}</button>`}
-            ${isProg ? '' : `<button class="day-ico note ${n ? 'has c-' + esc(n.color || 'green') : ''}" data-note="${date}" title="${n ? esc(n.body) : 'Agregar nota'}">${icon('bookmark', 14)}</button>`}
-            <button class="day-num" data-activeday="${date}" title="Elegir este día">${num}</button>
-          </div>
-          ${empty || bubbleDate === date ? bubbleHTML(date) : ''}
-          <div class="cal-cards">${cards}</div>
-        </div>`;
-      }).join('');
-      const nd = isProg ? 0 : draftsIn(ws).length;
-      const draftBar = nd ? `<div class="week-drafts"><span class="chip draft">Borrador</span>
-          <span>${nd === 1 ? '1 entrenamiento sin publicar' : `${nd} entrenamientos sin publicar`}. ${esc(firstName(client))} todavía no ${nd === 1 ? 'lo' : 'los'} ve.</span>
-          <span class="spacer"></span><button class="btn sm primary" data-publish="${ws}">Publicar semana</button></div>` : '';
-      weeks.push(`<section class="cal-week ${nd ? 'has-drafts' : ''}" data-ws="${ws}">${isProg ? `<div class="prog-week-lbl">Semana ${wk + 1}</div>` : ''}${draftBar}
-        <div class="cal-row" style="grid-template-columns:${cols}">${cells}</div></section>`);
+      const ws = addDays(start, wk * 7); keep.add(ws);
+      const html = weekHTML(ws, wk, map, clipboard);
+      let rec = weeks.get(ws);
+      if (!rec) {
+        rec = { el: document.createElement('section'), html: '' };
+        rec.el.className = 'cal-week'; rec.el.dataset.ws = ws;
+        const after = [...weeks.keys()].filter((k) => k > ws).sort()[0];
+        inner.insertBefore(rec.el, after ? weeks.get(after).el : lastBtn);
+        weeks.set(ws, rec);
+      }
+      if (rec.html !== html) { rec.el.innerHTML = html; rec.html = html; }
     }
-    inner.innerHTML = `${isProg ? '' : `<button class="load-more" data-more="-1">Cargar semanas anteriores</button>`}
-      <div class="cal-dayheads" style="grid-template-columns:${cols}">${DAYS.map((d) => `<span>${isProg ? '' : d.toUpperCase()}</span>`).join('')}</div>
-      ${weeks.join('')}
-      ${isProg ? '<button class="btn add-week" data-addweek>+ Añadir semana</button>' : '<button class="load-more" data-more="1">Cargar semanas siguientes</button>'}
-`;
-    scroller.scrollTop = keepTop; scroller.scrollLeft = keepLeft;
+    for (const [ws, rec] of weeks) if (!keep.has(ws)) { rec.el.remove(); weeks.delete(ws); }
+    const moved = hold && hold.el.isConnected ? hold.el.getBoundingClientRect().top - y : 0;
+    if (Math.abs(moved) > .5) scrollEl().scrollTop += moved; // si no se movió no se toca: cortaría un desplazamiento suave en curso
     drawSelBar();
-    wire();
+    const card = inner.querySelector('.tc-card.editing');
+    if (card && card !== wired) wireEditor(card);
+    wired = card;
     updateTitle();
   }
+  let wired = null; // la tarjeta en edición que ya tiene sus eventos
 
   function drawSelBar() {
     if (!sel.size) { selBar.hidden = true; selBar.innerHTML = ''; return; }
@@ -355,55 +417,65 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       ${isProg ? '' : `<button class="sel-act" data-sact="program" title="Guardar como programa">${icon('folder', 18)}</button>`}
       <button class="sel-act" data-sact="print" title="Imprimir">${icon('print', 18)}</button>
       <button class="sel-act danger" data-sact="delete" title="Eliminar">${icon('trash', 18)}</button>`;
-    selBar.querySelectorAll('[data-sclear]').forEach((b) => b.addEventListener('click', () => { sel.clear(); draw(); }));
-    selBar.querySelectorAll('[data-sact]').forEach((b) => b.addEventListener('click', () => selAction(b.dataset.sact)));
   }
 
+  const visibleWeek = () => {
+    const top = view().top + 40;
+    for (const sec of inner.querySelectorAll('.cal-week')) if (sec.getBoundingClientRect().bottom > top) return sec.dataset.ws;
+    return start;
+  };
+  // La semana del día elegido si se ve en pantalla; si no, la primera que se ve.
+  const holdWeek = () => {
+    const rec = activeDate && weeks.get(startOfWeek(activeDate));
+    if (rec) { const r = rec.el.getBoundingClientRect(); const s = view(); if (r.bottom > s.top + 40 && r.top < s.bottom) return rec.el.dataset.ws; }
+    return visibleWeek();
+  };
+  const monthEl = root.querySelector('#cal-month');
+  // El mes de una semana es el de su jueves. Si llegaste con las flechas, es el mes que pediste:
+  // el 1 de enero de 2027 cae viernes y, sin esto, la flecha se quedaba en diciembre para siempre.
+  let wanted = null;
+  const shownMonth = () => { const ws = visibleWeek(); return wanted && startOfWeek(wanted) === ws ? wanted : addDays(ws, 3); };
   function updateTitle() {
-    const h = root.querySelector('#cal-month'); if (!h) return;
-    const top = scroller.getBoundingClientRect().top + 40;
-    let ws = start;
-    for (const s of inner.querySelectorAll('.cal-week')) { if (s.getBoundingClientRect().bottom > top) { ws = s.dataset.ws; break; } }
-    const mid = addDays(ws, 3);
-    h.textContent = `${monthName(mid).replace(/^./, (x) => x.toUpperCase())} ${mid.slice(0, 4)}`;
+    if (!monthEl) return;
+    const day = shownMonth();
+    const text = `${cap(monthName(day))} ${day.slice(0, 4)}`;
+    if (monthEl.textContent !== text) monthEl.textContent = text;
   }
 
+  // Devuelve false si hace falta cargar esa zona (reloadAround).
   function scrollToDate(date, smooth = false) {
     const ws = startOfWeek(date);
-    const sec = inner.querySelector(`.cal-week[data-ws="${ws}"]`);
-    if (!sec) return false;
-    const head = inner.querySelector('.cal-dayheads');
-    const y = sec.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - (head ? head.offsetHeight : 0);
-    scroller.scrollTo({ top: Math.max(0, y), behavior: smooth ? 'smooth' : 'auto' });
+    if (!weeks.has(ws)) return false;
     const cell = inner.querySelector(`.cal-day[data-date="${date}"]`);
+    const to = phone.matches ? cell : weeks.get(ws).el; // en el teléfono los días van uno debajo de otro
+    const y = to.getBoundingClientRect().top - view().top + scrollEl().scrollTop - inner.querySelector('.cal-dayheads').offsetHeight;
+    if (smooth && y > scrollEl().scrollHeight - scrollEl().clientHeight) return false; // está tan al final que no llegaría arriba
+    scrollEl().scrollTo({ top: Math.max(0, y), behavior: smooth ? 'smooth' : 'auto' });
     if (cell) { const r = cell.getBoundingClientRect(); const sr = scroller.getBoundingClientRect(); if (r.left < sr.left || r.right > sr.right) scroller.scrollLeft += r.left - sr.left - 20; }
     return true;
   }
 
+  // Si mientras llega una respuesta se pidió otra zona del calendario, la respuesta vieja se descarta.
+  let asked = 0;
   async function reloadAround(date) {
-    start = addDays(startOfWeek(date), -21); nWeeks = 9;
-    const list = await ctx.store.listWorkouts(clientId, start, end());
-    workouts.splice(0, workouts.length, ...list);
-    comments = await ctx.store.listComments(workouts.map((w) => w.id));
-    draw(); scrollToDate(date);
+    const mine = ++asked;
+    const from = addDays(startOfWeek(date), -21);
+    let list, com;
+    try { [list, com] = await load(from, addDays(from, 62)); } catch (err) { toast(err.message, 'err'); return; }
+    if (mine !== asked) return;
+    start = from; nWeeks = 9;
+    workouts.splice(0, workouts.length, ...list); comments = com;
+    draw(); scrollToDate(date); updateTitle();
   }
   async function loadMore(dir) {
     if (isProg || loadingMore) return;
-    loadingMore = true;
+    loadingMore = true; const mine = asked;
     try {
-      if (dir < 0) {
-        const from = addDays(start, -28);
-        const list = await ctx.store.listWorkouts(clientId, from, addDays(start, -1));
-        const before = scroller.scrollHeight;
-        start = from; nWeeks += 4; workouts.push(...list);
-        comments.push(...await ctx.store.listComments(list.map((w) => w.id)));
-        draw();
-        scroller.scrollTop += scroller.scrollHeight - before;
-      } else {
-        const from = addDays(end(), 1);
-        const list = await ctx.store.listWorkouts(clientId, from, addDays(from, 27));
-        nWeeks += 4; workouts.push(...list);
-        comments.push(...await ctx.store.listComments(list.map((w) => w.id)));
+      const from = dir < 0 ? addDays(start, -28) : addDays(end(), 1);
+      const [list, com] = await load(from, addDays(from, 27));
+      if (mine === asked) {
+        if (dir < 0) start = from;
+        nWeeks += 4; workouts.push(...list); comments.push(...com);
         draw();
       }
     } catch (err) { toast(err.message, 'err'); }
@@ -414,15 +486,15 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   const startEdit = (w) => {
     const draft = JSON.parse(JSON.stringify(w));
     draft.items = (draft.items || []).map(normItem);
-    if (!w.id && !isProg && draft.draft === undefined) draft.draft = hasDrafts(startOfWeek(draft.date));
+    if (!w.id && !isProg && draft.draft === undefined) draft.draft = draftsIn(startOfWeek(draft.date)).length > 0;
     editing = { draft, dirty: false, isNew: !w.id, openThreads: new Set() };
     bubbleDate = null; activeDate = draft.date; draw();
     const card = root.querySelector('.tc-card.editing');
     if (card) {
       const first = card.querySelector('.ed-title');
       if (first && editing.isNew) first.focus();
-      const r = card.getBoundingClientRect(); const sr = scroller.getBoundingClientRect();
-      if (r.top < sr.top + 40 || r.top > sr.bottom - 80) scroller.scrollTop += r.top - sr.top - 60;
+      const r = card.getBoundingClientRect(); const v = view(); const sr = scroller.getBoundingClientRect();
+      if (r.top < v.top + 40 || r.top > v.bottom - 80) scrollEl().scrollTop += r.top - v.top - 60;
       if (r.left < sr.left || r.right > sr.right) scroller.scrollLeft += r.left - sr.left - 20;
     }
   };
@@ -459,10 +531,8 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
         clip.clear();
       } else if (cp.cut) {
         // Cortado en otro cliente o programa: se borra allá también.
-        const [kind, owner] = cp.cut.owner.split(':');
-        for (const id of cp.cut.ids) { try { if (kind === 'p') await ctx.store.deleteProgramWorkout(id); else await ctx.store.deleteWorkout(id); } catch { /* ya no existe */ } }
+        for (const id of cp.cut.ids) { try { if (cp.cut.owner.startsWith('p:')) await ctx.store.deleteProgramWorkout(id); else await ctx.store.deleteWorkout(id); } catch { /* ya no existe */ } }
         clip.clear();
-        void owner;
       }
       bubbleDate = null; toast(`Pegado (${saved.length})`); draw();
     } catch (err) { toast(err.message, 'err'); }
@@ -488,7 +558,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   }
   async function assignToClients(list) {
     const clients = (ctx.cache.clients || await ctx.store.listClients()).filter((c) => c.id !== clientId && c.active !== false);
-    const m = openModal(`<div class="modal-head"><h2>Asignar a otros clientes</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+    const m = openModal(`${modalHead('Asignar a otros clientes')}
       <div class="modal-body"><p class="muted small">Se copian ${list.length} entrenamiento(s) en las mismas fechas.</p>
         <div class="as-list">${clients.map((c) => `<label class="as-client"><input type="checkbox" value="${esc(c.id)}"> ${esc(c.full_name || c.email)}</label>`).join('') || '<p class="muted small">No hay otros clientes activos.</p>'}</div></div>
       <div class="modal-foot"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" data-go>Asignar</button></div>`);
@@ -503,7 +573,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   }
   async function saveAsProgram(list) {
     const base = startOfWeek(list[0].date);
-    const m = openModal(`<div class="modal-head"><h2>Guardar como programa</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+    const m = openModal(`${modalHead('Guardar como programa')}
       <form class="modal-body form" id="f"><label>Nombre del programa<input name="name" required maxlength="200" placeholder="Ej: Fase 25"></label>
         <p class="muted small">${list.length} entrenamiento(s). El lunes de la primera semana será el Día 1.</p>
         <div class="modal-foot"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar programa</button></div></form>`);
@@ -520,7 +590,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   }
   async function programDialog(date) {
     const progs = await ctx.store.listPrograms();
-    const m = openModal(`<div class="modal-head"><div><h2>Asignar programa</h2><div class="muted small">Desde el ${fmtShort(date)}</div></div><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+    const m = openModal(`${modalHead('Asignar programa', `Desde el ${fmtShort(date)}`)}
       <div class="modal-body form"><input id="pq" type="search" placeholder="Buscar programa…">
         <div class="as-list" id="pl"></div>
         <label>Empezar en<select id="pday"><option value="1">Día 1</option></select></label></div>
@@ -549,104 +619,96 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   // ---------- Notas del día (marcador) ----------
   const notesChanged = () => window.dispatchEvent(new CustomEvent('rc-notes', { detail: { clientId, notes, from: 'cal' } }));
   const onNotes = (e) => {
-    if (!document.body.contains(root)) { window.removeEventListener('rc-notes', onNotes); return; }
     if (e.detail.clientId === clientId && e.detail.from !== 'cal') { notes = e.detail.notes; draw(); }
   };
-  if (!isProg) window.addEventListener('rc-notes', onNotes);
-  function noteDialog(date) {
-    const n = noteOn(date);
-    const m = openModal(`<div class="modal-head"><div><h2>Nota del ${fmtShort(date)}</h2><div class="muted small">Solo la ves tú</div></div><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
-      <form class="modal-body form" id="f">
-        <textarea name="body" rows="4" required placeholder="Ej: Ph20 · inicio de fase">${esc(n ? n.body : '')}</textarea>
-        <div class="note-colors">${Object.entries(NOTE_COLORS).map(([k, v]) => `<label class="nc c-${k}" title="${v}"><input type="radio" name="color" value="${k}" ${(n ? n.color : 'green') === k ? 'checked' : ''}><span></span></label>`).join('')}</div>
-        <div class="modal-foot">${n ? '<button type="button" class="btn ghost danger" data-del>Eliminar</button><span class="spacer"></span>' : ''}
-          <button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar</button></div></form>`);
-    const f = m.el.querySelector('#f');
-    f.body.focus();
-    f.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        const saved = await ctx.store.saveNote({ ...(n ? { id: n.id } : {}), client_id: clientId, due: date, body: f.body.value.trim(), color: f.color.value });
-        notes = notes.filter((x) => x.id !== saved.id).concat(saved); m.close(); draw(); notesChanged();
-      } catch (err) { toast(err.message, 'err'); }
-    });
-    const del = m.el.querySelector('[data-del]');
-    if (del) del.addEventListener('click', async () => {
-      try { await ctx.store.deleteNote(n.id); notes = notes.filter((x) => x.id !== n.id); m.close(); draw(); notesChanged(); } catch (err) { toast(err.message, 'err'); }
+  if (!isProg) listenWhile(root, window, 'rc-notes', onNotes);
+  function openNote(date) {
+    const set = (list) => { notes = list; draw(); notesChanged(); };
+    noteDialog(ctx, clientId, {
+      note: noteOn(date), date, title: `Nota del ${fmtShort(date)}`, sub: 'Solo la ves tú',
+      onSaved: (n) => set(notes.filter((x) => x.id !== n.id).concat(n)),
+      onDeleted: (n) => set(notes.filter((x) => x.id !== n.id)),
     });
   }
 
   // ---------- Eventos ----------
-  function wire() {
-    inner.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => loadMore(Number(b.dataset.more))));
-    inner.querySelectorAll('[data-publish]').forEach((b) => b.addEventListener('click', () => publishWeek(b.dataset.publish, b)));
-    const aw = inner.querySelector('[data-addweek]');
-    if (aw) aw.addEventListener('click', async () => {
-      try { await ctx.store.saveProgram({ id: P.program.id, weeks: nWeeks + 1 }); nWeeks++; P.program.weeks = nWeeks; draw(); if (P.onChange) P.onChange(); }
+  // Un solo escucha por tipo de evento para toda la parrilla (no uno por cada día y tarjeta).
+  inner.addEventListener('click', async (e) => {
+    const hit = (css) => e.target.closest(css);
+    let b = hit('[data-more]');
+    if (b) { loadMore(Number(b.dataset.more)); return; }
+    b = hit('[data-publish]');
+    if (b) { publishWeek(b.dataset.publish, b); return; }
+    if (hit('[data-addweek]')) {
+      try { await ctx.store.saveProgram({ id: P.program.id, weeks: nWeeks + 1 }); nWeeks++; P.program.weeks = nWeeks; draw(); }
       catch (err) { toast(err.message, 'err'); }
-    });
-    inner.querySelectorAll('[data-bubble]').forEach((b) => b.addEventListener('click', (e) => {
-      e.stopPropagation(); bubbleDate = bubbleDate === b.dataset.bubble ? null : b.dataset.bubble; draw();
-    }));
-    inner.querySelectorAll('[data-note]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); noteDialog(b.dataset.note); }));
-    inner.querySelectorAll('[data-activeday]').forEach((b) => b.addEventListener('click', (e) => {
-      e.stopPropagation(); activeDate = b.dataset.activeday;
-      inner.querySelectorAll('.cal-day.is-active').forEach((d) => d.classList.remove('is-active'));
-      b.closest('.cal-day').classList.add('is-active');
-    }));
-    inner.querySelectorAll('.day-bubble [data-new]').forEach((b) => b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const date = b.closest('.cal-day').dataset.date; activeDate = date;
+      return;
+    }
+    b = hit('[data-bubble]');
+    if (b) { bubbleDate = bubbleDate === b.dataset.bubble ? null : b.dataset.bubble; draw(); return; }
+    b = hit('[data-note]');
+    if (b) { openNote(b.dataset.note); return; }
+    b = hit('[data-activeday]');
+    if (b) {
+      activeDate = b.dataset.activeday;
+      inner.querySelectorAll('.cal-day.is-active').forEach((d) => { d.classList.remove('is-active'); touched(d); });
+      b.closest('.cal-day').classList.add('is-active'); touched(b);
+      return;
+    }
+    b = hit('.day-bubble [data-new]');
+    if (b) {
+      const { date } = b.closest('.cal-day').dataset; activeDate = date;
       const k = b.dataset.new;
       if (k === 'paste') pasteOn(date);
       else if (k === 'program') programDialog(date);
       else newOn(date, k);
-    }));
-
-    inner.querySelectorAll('.tc-card:not(.editing)').forEach((el) => el.addEventListener('click', async (e) => {
-      if (e.target.closest('[data-copy], .tc-check, .drag')) return;
-      if (editing && editing.dirty && !await confirmDialog('Tienes cambios sin guardar. ¿Descartarlos?', 'Descartar')) return;
-      startEdit(workouts.find((x) => x.id === el.dataset.id));
-    }));
-    inner.querySelectorAll('.tc-check').forEach((c) => c.addEventListener('change', () => {
-      if (c.checked) sel.add(c.dataset.sel); else sel.delete(c.dataset.sel);
-      c.closest('.tc-card').classList.toggle('selected', c.checked); drawSelBar();
-    }));
-    inner.querySelectorAll('.tc-card [data-copy]').forEach((b) => b.addEventListener('click', (e) => {
-      e.stopPropagation(); sel.clear(); sel.add(b.dataset.copy); copySel(false);
-    }));
-
-    // Arrastrar y soltar (Ctrl/Alt = copiar)
-    inner.querySelectorAll('.tc-card[draggable]').forEach((el) => el.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('text/plain', el.dataset.id); e.dataTransfer.effectAllowed = 'copyMove';
-    }));
-    inner.querySelectorAll('.cal-day').forEach((day) => {
-      day.addEventListener('dragover', (e) => { e.preventDefault(); day.classList.add('drop'); });
-      day.addEventListener('dragleave', () => day.classList.remove('drop'));
-      day.addEventListener('drop', async (e) => {
-        e.preventDefault(); day.classList.remove('drop');
-        const w = workouts.find((x) => x.id === e.dataTransfer.getData('text/plain'));
-        if (!w) return;
-        const date = day.dataset.date;
-        const pos = (byDate()[date] || []).length;
-        try {
-          if (e.ctrlKey || e.altKey || e.metaKey) workouts.push(await S.save({ ...cleanCopy(w), client_id: clientId, date, position: pos }));
-          else if (w.date !== date) Object.assign(w, await S.save({ ...w, date, position: pos }));
-          draw();
-        } catch (err) { toast(err.message, 'err'); }
-      });
-    });
-
-    if (editing) wireEditor();
-  }
-
-  function wireEditor() {
-    const card = root.querySelector('.tc-card.editing');
+      return;
+    }
+    const card = hit('.tc-card:not(.editing)');
     if (!card) return;
+    b = hit('[data-copy]');
+    if (b) { sel.clear(); sel.add(b.dataset.copy); copySel(false); return; }
+    if (hit('.tc-check, .drag')) return;
+    if (editing && editing.dirty && !await confirmDialog('Tienes cambios sin guardar. ¿Descartarlos?', 'Descartar')) return;
+    startEdit(workouts.find((x) => x.id === card.dataset.id));
+  });
+  inner.addEventListener('change', (e) => {
+    const c = e.target.closest('.tc-check'); if (!c) return;
+    if (c.checked) sel.add(c.dataset.sel); else sel.delete(c.dataset.sel);
+    c.closest('.tc-card').classList.toggle('selected', c.checked); touched(c); drawSelBar();
+  });
+  selBar.addEventListener('click', (e) => {
+    if (e.target.closest('[data-sclear]')) { sel.clear(); draw(); return; }
+    const b = e.target.closest('[data-sact]'); if (b) selAction(b.dataset.sact);
+  });
+
+  // Arrastrar y soltar (Ctrl/Alt = copiar)
+  const dayOf = (e) => e.target.closest && e.target.closest('.cal-day');
+  inner.addEventListener('dragstart', (e) => {
+    const card = e.target.closest && e.target.closest('.tc-card[draggable]'); if (!card) return;
+    e.dataTransfer.setData('text/plain', card.dataset.id); e.dataTransfer.effectAllowed = 'copyMove';
+  });
+  inner.addEventListener('dragover', (e) => { const day = dayOf(e); if (day) { e.preventDefault(); day.classList.add('drop'); } });
+  inner.addEventListener('dragleave', (e) => { const day = dayOf(e); if (day) day.classList.remove('drop'); });
+  inner.addEventListener('drop', async (e) => {
+    const day = dayOf(e); if (!day) return;
+    e.preventDefault(); day.classList.remove('drop');
+    const w = workouts.find((x) => x.id === e.dataTransfer.getData('text/plain'));
+    if (!w) return;
+    const { date } = day.dataset;
+    const position = (byDate()[date] || []).length;
+    try {
+      if (e.ctrlKey || e.altKey || e.metaKey) workouts.push(await S.save({ ...cleanCopy(w), client_id: clientId, date, position }));
+      else if (w.date !== date) Object.assign(w, await S.save({ ...w, date, position }));
+      draw();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+
+  function wireEditor(card) {
     const d = editing.draft;
     const dirty = () => { if (!editing.dirty) { editing.dirty = true; card.classList.add('dirty'); } };
-    card.querySelectorAll('textarea').forEach(autoGrow);
-    const bind = (sel2, key) => { const el = card.querySelector(sel2); if (el) el.addEventListener('input', () => { d[key] = el.value; dirty(); if (el.tagName === 'TEXTAREA') autoGrow(el); }); };
+    autoGrow(...card.querySelectorAll('textarea'));
+    const bind = (css, key) => { const el = card.querySelector(css); if (el) el.addEventListener('input', () => { d[key] = el.value; dirty(); if (el.tagName === 'TEXTAREA') autoGrow(el); }); };
     bind('.ed-title', 'title'); bind('.ed-intro', 'notes'); bind('.ed-warm', 'warmup'); bind('.ed-cool', 'cooldown');
 
     card.querySelectorAll('.ed-item').forEach((el) => {
@@ -659,7 +721,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       const plus = el.querySelector('[data-newex]');
       name.addEventListener('input', () => {
         it.name = name.value; dirty();
-        if (plus) plus.hidden = !(name.value.trim() && !lib.has(norm(name.value)));
+        if (plus) plus.hidden = !isNewName(name.value);
       });
       name.addEventListener('change', () => {
         const hit = lib.get(norm(name.value));
@@ -772,28 +834,26 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   }
   // Lista de sugerencias como TrueCoach: ejercicios que coinciden + "Agregar a la biblioteca".
   function wireAutocomplete(input, i) {
-    const wrap = input.parentElement;
     let box = null, opts = [], active = -1;
     const close = () => { if (box) box.remove(); box = null; opts = []; active = -1; };
-    const paint = () => box && box.querySelectorAll('.ac-opt').forEach((b, k) => b.classList.toggle('on', k === active));
     const open = () => {
       const q = input.value.trim(); const nq = norm(q);
       close();
-      if (!nq) return;
-      const all = [...lib.values()];
-      const starts = all.filter((e) => norm(e.name).startsWith(nq));
-      const has = all.filter((e) => !norm(e.name).startsWith(nq) && norm(e.name).includes(nq));
-      const hits = [...starts, ...has].slice(0, 8);
-      const exact = lib.has(nq);
-      opts = hits.map((e) => ({ ex: e }));
-      if (!exact && q.length >= 2) opts.push({ add: q });
+      if (!nq || !libReady) return;
+      const starts = [], has = []; // primero los que empiezan así, luego los que lo contienen
+      for (const [key, ex] of lib) { const at = key.indexOf(nq); if (at === 0) starts.push({ ex }); else if (at > 0) has.push({ ex }); }
+      opts = [...starts, ...has].slice(0, 8);
+      if (!lib.has(nq) && q.length >= 2) opts.push({ add: q });
       if (!opts.length) return;
       box = document.createElement('div'); box.className = 'ac-list';
       box.innerHTML = opts.map((o) => (o.ex
         ? `<button type="button" class="ac-opt"><span class="ac-v ${o.ex.video_url ? 'yes' : ''}">${o.ex.video_url ? '▶' : '–'}</span>${esc(o.ex.name)}</button>`
         : `<button type="button" class="ac-opt ac-new"><span class="ac-v">+</span>Agregar "${esc(o.add)}" a la biblioteca</button>`)).join('');
-      wrap.appendChild(box);
-      box.querySelectorAll('.ac-opt').forEach((b, k) => b.addEventListener('mousedown', (e) => { e.preventDefault(); choose(k); }));
+      input.parentElement.appendChild(box);
+      box.addEventListener('mousedown', (e) => { // mousedown: antes de que el cuadro pierda el foco
+        e.preventDefault();
+        const b = e.target.closest('.ac-opt'); if (b) choose([...box.children].indexOf(b));
+      });
     };
     const choose = (k) => {
       const o = opts[k]; close(); if (!o) return;
@@ -806,7 +866,9 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       if (!box) return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault(); e.stopPropagation();
-        active = (active + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length; paint();
+        active = active < 0 && e.key === 'ArrowUp' ? opts.length - 1 : (active + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+        [...box.children].forEach((b, k) => b.classList.toggle('on', k === active));
+        box.children[active].scrollIntoView({ block: 'nearest' });
       } else if (e.key === 'Enter' && active >= 0 && !e.ctrlKey && !e.shiftKey) {
         e.preventDefault(); e.stopPropagation(); choose(active);
       } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
@@ -837,22 +899,24 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
   }
 
   async function save() {
-    const d = editing.draft;
-    d.items = d.items.filter((it) => (it.name || '').trim() || (it.rx || '').trim());
-    if (d.items.length) d.items[d.items.length - 1].linked = false;
-    if (d.kind !== 'rest' && d.items.some((it) => it.kind === 'exercise' && !it.name.trim())) { toast('A un ejercicio le falta el nombre', 'err'); return; }
-    const btn = root.querySelector('.tc-card.editing [data-save]'); if (btn) { btn.disabled = true; btn.textContent = 'Guardando…'; }
+    // Sin las filas vacías. La edición en pantalla no se toca hasta que se haya guardado.
+    const items = editing.draft.items.filter((it) => it.name.trim() || it.rx.trim()).map((it) => ({ ...it }));
+    if (items.length) items[items.length - 1].linked = false;
+    const d = { ...editing.draft, items };
+    if (d.kind !== 'rest' && items.some((it) => it.kind === 'exercise' && !it.name.trim())) { toast('A un ejercicio le falta el nombre', 'err'); return; }
+    const btn = root.querySelector('.tc-card.editing [data-save]'); btn.disabled = true; btn.textContent = 'Guardando…';
     try {
-      for (const it of d.items) {
-        if (it.kind === 'exercise' && it.name.trim() && it.video_url && !lib.get(norm(it.name))) {
-          try { const ex = await ctx.store.saveExercise({ name: it.name.trim(), video_url: it.video_url, notes: '' }); lib.set(norm(ex.name), ex); exercises.push(ex); } catch { /* ya existe */ }
-        }
+      // Un ejercicio nuevo con video se agrega solo a la biblioteca.
+      const fresh = items.filter((it) => it.kind === 'exercise' && it.video_url);
+      if (fresh.length) await library.catch(() => {});
+      for (const it of fresh) if (isNewName(it.name)) {
+        try { addToLib(await ctx.store.saveExercise({ name: it.name, video_url: it.video_url, notes: '' })); } catch { /* ya existe */ }
       }
       const w = await S.save(d);
       const i = workouts.findIndex((x) => x.id === w.id);
       if (i >= 0) workouts[i] = w; else workouts.push(w);
       editing = null; toast('Guardado'); draw();
-    } catch (err) { if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; } toast(err.message, 'err'); }
+    } catch (err) { btn.disabled = false; btn.textContent = 'Guardar'; toast(err.message, 'err'); }
   }
 
   // ---------- Barra superior ----------
@@ -862,37 +926,36 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     root.querySelector('[data-jump]').addEventListener('click', () => { ji.value = activeDate || t; try { ji.showPicker(); } catch { ji.focus(); } });
     ji.addEventListener('change', () => { if (ji.value) { activeDate = ji.value; if (!scrollToDate(ji.value, true)) reloadAround(ji.value); } });
     root.querySelectorAll('[data-nav]').forEach((b) => b.addEventListener('click', () => {
-      const h = root.querySelector('#cal-month').textContent; void h;
-      const top = scroller.getBoundingClientRect().top + 40;
-      let ws = start; for (const s of inner.querySelectorAll('.cal-week')) { if (s.getBoundingClientRect().bottom > top) { ws = s.dataset.ws; break; } }
-      const mid = addDays(ws, 3); const [y, mo] = mid.split('-').map(Number);
-      const d = new Date(y, mo - 1 + Number(b.dataset.nav), 1);
-      const target = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+      const [y, mo] = shownMonth().split('-').map(Number);
+      const target = wanted = toDateStr(new Date(y, mo - 1 + Number(b.dataset.nav), 1));
       if (!scrollToDate(target, true)) reloadAround(target);
     }));
     root.querySelector('[data-size]').addEventListener('click', () => {
-      const order = ['', 'l', 's']; pf.size = order[(order.indexOf(pf.size || '') + 1) % 3]; prefs.set(pf);
+      const order = ['', 'l', 's']; pf.size = order[(order.indexOf(pf.size || '') + 1) % 3]; savePrefs(pf);
       scroller.classList.remove('size-n', 'size-l', 'size-s'); scroller.classList.add('size-' + (pf.size || 'n'));
       toast(pf.size === 'l' ? 'Texto grande' : pf.size === 's' ? 'Texto pequeño' : 'Texto normal');
     });
-    root.querySelector('[data-keys]').addEventListener('click', () => openModal(`<div class="modal-head"><h2>Atajos de teclado</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+    root.querySelector('[data-keys]').addEventListener('click', () => openModal(`${modalHead('Atajos de teclado')}
       <div class="modal-body keys">${SHORTCUTS.map(([g, rows]) => `<h3>${g}</h3>${rows.map(([a, k]) => `<div class="key-row"><span>${a}</span><kbd>${k}</kbd></div>`).join('')}`).join('')}</div>`));
     const sp = root.querySelector('.settings-pop');
     root.querySelector('[data-settings]').addEventListener('click', (e) => { e.stopPropagation(); sp.hidden = !sp.hidden; });
     sp.querySelectorAll('[data-pref]').forEach((c) => c.addEventListener('change', () => {
-      pf[c.dataset.pref] = c.checked; prefs.set(pf);
+      pf[c.dataset.pref] = c.checked; savePrefs(pf);
       scroller.classList.toggle('truncate', !!pf.truncate); draw();
     }));
     let ticking = false; let lastTop = 0;
-    scroller.addEventListener('scroll', () => {
+    const onScroll = () => {
       if (ticking) return; ticking = true;
       requestAnimationFrame(() => {
         ticking = false; updateTitle();
-        const up = scroller.scrollTop < lastTop; lastTop = scroller.scrollTop;
-        if (up && scroller.scrollTop < 60) loadMore(-1);
-        else if (!up && scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 80) loadMore(1);
+        const s = scrollEl(); const up = s.scrollTop < lastTop; lastTop = s.scrollTop;
+        // En el teléfono, lo anterior se carga con su botón: arriba también está el menú.
+        if (up && s.scrollTop < 60 && s === scroller) loadMore(-1);
+        else if (!up && s.scrollTop + s.clientHeight > s.scrollHeight - 80) loadMore(1);
       });
-    });
+    };
+    scroller.addEventListener('scroll', onScroll);
+    listenWhile(root, window, 'scroll', onScroll);
   }
 
   // Cerrar burbuja / menú al tocar fuera
@@ -903,7 +966,6 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
 
   // Atajos de teclado del calendario
   const onKey = (e) => {
-    if (!document.body.contains(root)) { document.removeEventListener('keydown', onKey); return; }
     if (document.querySelector('.modal-wrap')) return;
     const inField = /INPUT|TEXTAREA|SELECT/.test((e.target.tagName || '')) && !e.target.classList.contains('tc-check');
     if (inField) return;
@@ -929,22 +991,25 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     else if (k === 'x' && sel.size) { e.preventDefault(); copySel(true); }
     else if (k === 'v' && day) { e.preventDefault(); pasteOn(day); }
     else if (k === 'd') { e.preventDefault(); sel.clear(); draw(); }
-    else if (k === 'b' && day && !isProg) { e.preventDefault(); noteDialog(day); }
+    else if (k === 'b' && day && !isProg) { e.preventDefault(); openNote(day); }
     else if (k === 'a' && day) {
       e.preventDefault(); const ws = startOfWeek(day);
       workouts.filter((w) => w.date >= ws && w.date <= addDays(ws, 6)).forEach((w) => sel.add(w.id)); draw();
     }
   };
-  document.addEventListener('keydown', onKey);
+  listenWhile(root, document, 'keydown', onKey);
 
   draw();
   if (!isProg) {
-    scrollToDate(anchor);
-    // Cuánto mide la zona visible: el resto de la ventana.
-    const fit = () => { const r = scroller.getBoundingClientRect(); scroller.style.height = Math.max(320, window.innerHeight - r.top - 8) + 'px'; };
-    fit(); window.addEventListener('resize', fit);
+    // La zona visible ocupa el resto de la ventana.
+    const fit = () => {
+      root.style.setProperty('--bar-h', barHeight() + 'px');
+      scroller.style.height = Math.max(320, window.innerHeight - scroller.getBoundingClientRect().top - 8) + 'px';
+    };
+    fit(); listenWhile(root, window, 'resize', fit);
     scrollToDate(anchor);
   }
   const openId = params.get('w');
   if (openId) { const w = workouts.find((x) => x.id === openId); if (w) startEdit(w); }
+  return { days: () => workouts.map((w) => ({ day: toDay(w.date) })) }; // para saber cuánto dura el programa
 }

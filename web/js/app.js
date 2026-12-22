@@ -1,20 +1,47 @@
 // Real Coach — arranque, inicio de sesión y navegación.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
-import { esc, toast } from './util.js';
-import { createDemoStore } from './data-demo.js';
-import { renderClients, renderClientArea, renderLibrary, renderActivity } from './coach.js';
-import { renderImporter } from './importer.js';
-import { renderPrograms, renderProgram } from './programs.js';
-import { renderClientHome, renderClientHistory, renderClientWorkout, renderClientPhotos } from './client.js';
-import { guestToken, renderGuest } from './guest.js';
+import { esc, toast, themeBtn, dropOldListeners } from './util.js';
+import { ls, ss } from './ls.js';
 import { initI18n, getLang, setLang, hasLangChoice } from './i18n.js';
 
-initI18n();
+// Cada parte de la app se descarga solo cuando hace falta: un cliente no baja lo del
+// entrenador ni el modo demo. Si el archivo ya no existe porque se acaba de publicar
+// una versión nueva, la página se recarga una vez para tomarla.
+async function load(part) {
+  try {
+    const m = await part();
+    ss.del('rc-reload');
+    return m;
+  } catch (err) {
+    const again = ss.get('rc-reload');
+    ss.set('rc-reload', '1');
+    if (!navigator.onLine || again || !ss.get('rc-reload')) { console.error(err); throw new Error('Sin conexión a internet. Revisa tu señal e intenta de nuevo.'); }
+    location.reload();
+    return new Promise(() => {});
+  }
+}
+const parts = {
+  coach: () => import('./coach.js'),
+  programs: () => import('./programs.js'),
+  importer: () => import('./importer.js'),
+  client: () => import('./client.js'),
+  guest: () => import('./guest.js'),
+  supabase: () => import('./data-supabase.js'),
+  demo: () => import('./data-demo.js'),
+};
+const online = SUPABASE_URL && SUPABASE_ANON_KEY;
+
 // Botón de idioma: muestra el idioma al que cambias.
-const langBtn = (cls = '') => `<button class="lang-btn ${cls}" data-lang title="${getLang() === 'en' ? 'Cambiar a español' : 'Switch to English'}">${getLang() === 'en' ? 'ES' : 'EN'}</button>`;
+const langBtn = () => `<button class="lang-btn" data-lang title="${getLang() === 'en' ? 'Cambiar a español' : 'Switch to English'}">${getLang() === 'en' ? 'ES' : 'EN'}</button>`;
+// Idioma y tema funcionan igual en todas las pantallas.
 document.addEventListener('click', (e) => {
-  const b = e.target.closest && e.target.closest('[data-lang]');
-  if (b) setLang(getLang() === 'en' ? 'es' : 'en');
+  if (e.target.closest('[data-lang]')) setLang(getLang() === 'en' ? 'es' : 'en');
+  const th = e.target.closest('#theme');
+  if (th) {
+    const dark = document.body.classList.toggle('dark');
+    ls.set('rc-theme', dark ? 'dark' : 'light');
+    th.textContent = dark ? '☀' : '☾';
+  }
 });
 
 const app = document.getElementById('app');
@@ -39,8 +66,7 @@ function parseHash() {
 
 function shell() {
   const isCoach = ctx.profile.role === 'coach';
-  const { parts } = parseHash();
-  const cur = parts[0] || '';
+  const cur = parseHash().parts[0] || '';
   const link = (href, label, key) => `<a href="${href}" class="${cur === key ? 'on' : ''}">${label}</a>`;
   app.innerHTML = `
     ${ctx.store.mode === 'demo' ? `<div class="demo-banner">Modo demo: los datos son de ejemplo y se guardan solo en este dispositivo.
@@ -51,17 +77,13 @@ function shell() {
         ? link('#/', 'Clientes', '') + link('#/biblioteca', 'Biblioteca', 'biblioteca') + link('#/programas', 'Programas', cur === 'programa' ? 'programa' : 'programas') + link('#/actividad', 'Actividad', 'actividad')
         : ''}</nav>
       ${langBtn()}
-      <button class="theme-btn" id="theme" title="Cambiar entre modo oscuro y claro">${document.body.classList.contains('dark') ? '☀' : '☾'}</button>
+      ${themeBtn()}
       <button class="linkish out" id="logout">Salir</button>
     </header>
     <main id="view"></main>`;
+  dropOldListeners();
   app.querySelector('#logout').addEventListener('click', async () => {
     await ctx.store.signOut(); ctx.profile = null; ctx.cache = {}; goHome();
-  });
-  app.querySelector('#theme').addEventListener('click', (e) => {
-    const dark = document.body.classList.toggle('dark');
-    try { localStorage.setItem('rc-theme', dark ? 'dark' : 'light'); } catch { /* */ }
-    e.currentTarget.textContent = dark ? '☀' : '☾';
   });
   const dr = app.querySelector('#demo-reset');
   if (dr) dr.addEventListener('click', () => { ctx.store.resetDemo(); ctx.cache = {}; toast('Demo reiniciada'); route(); });
@@ -72,30 +94,38 @@ function shell() {
 async function route() {
   if (ctx.recovering) return renderNewPassword();
   if (!ctx.profile) return renderLogin();
-  if (ctx.profile.role === 'coach' && !hasLangChoice()) return setLang('en');
+  const isCoach = ctx.profile.role === 'coach';
+  if (isCoach && !hasLangChoice() && setLang('en')) return;
+  ls.set('rc-role', isCoach ? 'coach' : 'client'); // index.html lo usa para ir bajando esa parte desde el inicio
   const view = shell();
-  const { parts, params } = parseHash();
+  const { parts: [page, id, section], params } = parseHash();
   try {
-    if (ctx.profile.role === 'coach') {
-      if (parts[0] === 'cliente' && parts[1]) await renderClientArea(ctx, view, parts[1], parts[2] || '', params);
-      else if (parts[0] === 'biblioteca') await renderLibrary(ctx, view);
-      else if (parts[0] === 'programas') await renderPrograms(ctx, view, params);
-      else if (parts[0] === 'programa' && parts[1]) await renderProgram(ctx, view, parts[1], params);
-      else if (parts[0] === 'actividad') await renderActivity(ctx, view);
-      else if (parts[0] === 'importar') await renderImporter(ctx, view);
-      else await renderClients(ctx, view, params);
+    if (isCoach) {
+      if (page === 'programas') await (await load(parts.programs)).renderPrograms(ctx, view, params);
+      else if (page === 'programa' && id) await (await load(parts.programs)).renderProgram(ctx, view, id, params);
+      else if (page === 'importar') await (await load(parts.importer)).renderImporter(ctx, view);
+      else {
+        const m = await load(parts.coach);
+        if (page === 'cliente' && id) await m.renderClientArea(ctx, view, id, section || '', params);
+        else if (page === 'biblioteca') await m.renderLibrary(ctx, view);
+        else if (page === 'actividad') await m.renderActivity(ctx, view);
+        else await m.renderClients(ctx, view, params);
+      }
     } else {
-      if (parts[0] === 'entreno' && parts[1]) await renderClientWorkout(ctx, view, parts[1]);
-      else if (parts[0] === 'historial') await renderClientHistory(ctx, view);
-      else if (parts[0] === 'fotos') await renderClientPhotos(ctx, view);
-      else await renderClientHome(ctx, view);
+      const m = await load(parts.client);
+      if (page === 'entreno' && id) await m.renderClientWorkout(ctx, view, id);
+      else if (page === 'historial') await m.renderClientHistory(ctx, view);
+      else if (page === 'fotos') await m.renderClientPhotos(ctx, view);
+      else await m.renderClientHome(ctx, view);
     }
   } catch (err) {
     console.error(err);
-    view.innerHTML = `<div class="page"><div class="error-box"><h2>Algo salió mal</h2><p>${esc(err.message)}</p>
-      <button class="btn" onclick="location.reload()">Reintentar</button></div></div>`;
+    view.innerHTML = errorBox('Algo salió mal', err);
   }
 }
+
+const errorBox = (title, err) => `<div class="page"><div class="error-box"><h2>${title}</h2><p>${esc(err.message)}</p>
+  <button class="btn" onclick="location.reload()">Reintentar</button></div></div>`;
 
 function renderLogin(errorMsg = '', email = '') {
   const demo = ctx.store.mode === 'demo';
@@ -205,52 +235,46 @@ function renderNewPassword(errorMsg = '') {
   });
 }
 
-// Enlace de invitado (#/invitado/<token>): se muestra sin iniciar sesión.
+// Enlace de invitado (#/invitado/<token> o …/w/<entrenamiento>): se muestra sin iniciar sesión.
+function guestToken() {
+  const m = location.hash.match(/^#\/invitado\/([A-Za-z0-9_-]{24,})(?:\/w\/([0-9a-zA-Z-]+))?/);
+  return m ? { token: m[1], workoutId: m[2] || null } : null;
+}
 const guest = { token: null, store: null, state: {} };
 async function routeGuest(g) {
   try {
-    if (guest.token !== g.token) {
+    const isNew = guest.token !== g.token;
+    const [page, data] = await Promise.all([load(parts.guest), isNew ? load(online ? parts.supabase : parts.demo) : null]);
+    if (isNew) {
       guest.token = g.token; guest.state = {};
-      if (SUPABASE_URL && SUPABASE_ANON_KEY) {
-        const { createGuestStore } = await import('./data-supabase.js');
-        guest.store = await createGuestStore(SUPABASE_URL, SUPABASE_ANON_KEY, g.token);
-      } else {
-        const { createDemoGuestStore } = await import('./data-demo.js');
-        guest.store = createDemoGuestStore(g.token);
-      }
+      guest.store = online ? data.createGuestStore(SUPABASE_URL, SUPABASE_ANON_KEY, g.token) : data.createDemoGuestStore(g.token);
     }
-    await renderGuest(app, guest.store, g.token, g.workoutId, guest.state);
+    await page.renderGuest(app, guest.store, g.token, g.workoutId, guest.state);
   } catch (err) {
     console.error(err);
     guest.state = {};
-    app.innerHTML = `<div class="page"><div class="error-box"><h2>No se pudo abrir</h2><p>${esc(err.message)}</p>
-      <button class="btn" onclick="location.reload()">Reintentar</button></div></div>`;
+    app.innerHTML = errorBox('No se pudo abrir', err);
   }
 }
 
 async function boot() {
+  await initI18n().catch(console.error); // sin el diccionario, la app sigue en español
   const g = guestToken();
   if (g) return routeGuest(g);
   app.innerHTML = '<div class="splash"><span class="logo big">RC</span></div>';
   try {
-    if (SUPABASE_URL && SUPABASE_ANON_KEY) {
-      const { createSupabaseStore } = await import('./data-supabase.js');
-      ctx.store = await createSupabaseStore(SUPABASE_URL, SUPABASE_ANON_KEY);
-    } else {
-      ctx.store = createDemoStore();
+    if (!ctx.store) {
+      ctx.store = online ? (await load(parts.supabase)).createSupabaseStore(SUPABASE_URL, SUPABASE_ANON_KEY)
+        : (await load(parts.demo)).createDemoStore();
+      ctx.store.onRecovery(() => { ctx.recovering = true; route(); });
     }
-    ctx.store.onRecovery(() => { ctx.recovering = true; route(); });
     ctx.profile = await ctx.store.getProfile();
     // Quita de la dirección lo que trajo el enlace del correo (tokens o error).
     if (/access_token|error_description|type=recovery/.test(startHash)) history.replaceState(null, '', location.pathname + location.search);
     if (ctx.linkError && !ctx.recovering && !ctx.profile) return renderForgot('', ctx.linkError);
   } catch (err) {
     console.error(err);
-    if (!ctx.store) {
-      app.innerHTML = `<div class="page"><div class="error-box"><h2>No se pudo conectar</h2><p>${esc(err.message)}</p>
-        <button class="btn" onclick="location.reload()">Reintentar</button></div></div>`;
-      return;
-    }
+    if (!ctx.store) { app.innerHTML = errorBox('No se pudo conectar', err); return; }
     ctx.profile = null;
     return renderLogin(err.message);
   }

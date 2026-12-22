@@ -173,7 +173,6 @@ export const EXACT = {
   'Seleccionar': 'Select',
   'casilla': 'checkbox',
   'Mostrar etiquetas': 'Show labels',
-  'Ocultar etiquetas': 'Hide labels',
   'Arrastrar para mover (Ctrl = copiar)': 'Drag to move (Ctrl = copy)',
   'Rest day': 'Rest day',
   'Borrador': 'Draft',
@@ -270,6 +269,7 @@ export const EXACT = {
   // Vista del cliente
   'Hola': 'Hi',
   'Próximos días': 'Coming up',
+  'Tus entrenamientos': 'Your workouts',
   'Ver entrenamientos anteriores': 'See past workouts',
   'Fotos de tu equipo para tu entrenador': 'Photos of your equipment for your coach',
   'Hoy no tienes entrenamiento. ¡Descansa! 😌': 'No workout today. Rest up! 😌',

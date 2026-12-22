@@ -1,13 +1,14 @@
 // PROGRAMAS reutilizables — copia de "Programs" de TrueCoach:
 // lista (días, nombre, etiquetas, activos, Asignar a cliente, ⋯),
 // y cada programa con la misma parrilla del calendario (Semana N / Día N).
-import { esc, today, addDays, fmtShort, norm, toast, openModal, confirmDialog, icon } from './util.js';
+import { esc, today, addDays, startOfWeek, fmtShort, norm, initials, toast, openModal, modalHead, confirmDialog, wireMenus, icon } from './util.js';
+import { ls } from './ls.js';
 import { renderCalendar } from './calendar.js';
 
 const daysOf = (p) => Math.max(0, ...(p.program_workouts || []).map((w) => w.day));
 const activeOf = (p, t = today()) => (p.program_assignments || []).filter((a) => a.end_date >= t);
-const nextMonday = () => { const t = today(); const dow = (new Date(t + 'T12:00:00').getDay() + 6) % 7; return addDays(t, 7 - dow); };
-const initials = (name) => (name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join('');
+const nextMonday = () => addDays(startOfWeek(today()), 7);
+const tagsOf = (programs) => [...new Set(programs.flatMap((p) => p.tags || []))].sort((a, b) => a.localeCompare(b));
 
 // =====================================================================
 //  LISTA DE PROGRAMAS
@@ -24,14 +25,13 @@ export async function renderPrograms(ctx, view, params) {
 
   let programs = await ctx.store.listPrograms();
   const tagSel = view.querySelector('#prog-tag');
-  const allTags = () => [...new Set(programs.flatMap((p) => p.tags || []))].sort((a, b) => a.localeCompare(b));
   const fillTags = () => {
-    tagSel.innerHTML = '<option value="">Todas las etiquetas</option>' + allTags().map((g) => `<option ${g === state.tag ? 'selected' : ''}>${esc(g)}</option>`).join('');
+    tagSel.innerHTML = '<option value="">Todas las etiquetas</option>' + tagsOf(programs).map((g) => `<option ${g === state.tag ? 'selected' : ''}>${esc(g)}</option>`).join('');
   };
 
   function draw() {
     const list = view.querySelector('#prog-list');
-    let rows = programs.filter((p) => (!state.q || norm(p.name + ' ' + (p.description || '')).includes(norm(state.q)))
+    const rows = programs.filter((p) => (!state.q || norm(p.name + ' ' + (p.description || '')).includes(norm(state.q)))
       && (!state.tag || (p.tags || []).includes(state.tag)));
     const dir = state.sort.startsWith('-') ? -1 : 1;
     const key = state.sort.replace('-', '');
@@ -69,10 +69,6 @@ export async function renderPrograms(ctx, view, params) {
     list.querySelectorAll('.prog-row[data-id]').forEach((row) => {
       const p = programs.find((x) => x.id === row.dataset.id);
       row.querySelector('[data-assign]').addEventListener('click', () => assignDialog(ctx, p, refresh));
-      const pop = row.querySelector('.pop-menu');
-      row.querySelector('[data-more]').addEventListener('click', (e) => {
-        e.stopPropagation(); const was = pop.hidden; closeMenus(); pop.hidden = !was;
-      });
       row.querySelector('[data-edit]').addEventListener('click', () => { location.hash = `#/programa/${p.id}`; });
       row.querySelector('[data-dup]').addEventListener('click', async () => {
         try { const c = await ctx.store.duplicateProgram(p.id, `${p.name} (copia)`); toast('Programa duplicado'); location.hash = `#/programa/${c.id}`; }
@@ -97,7 +93,7 @@ export async function renderPrograms(ctx, view, params) {
   function tagPicker(anchor, p) {
     const box = document.createElement('span');
     box.className = 'tag-input';
-    box.innerHTML = `<input list="tag-opts" placeholder="Etiqueta" maxlength="40"><datalist id="tag-opts">${allTags().filter((g) => !(p.tags || []).includes(g)).map((g) => `<option value="${esc(g)}">`).join('')}</datalist>`;
+    box.innerHTML = `<input list="tag-opts" placeholder="Etiqueta" maxlength="40"><datalist id="tag-opts">${tagsOf(programs).filter((g) => !(p.tags || []).includes(g)).map((g) => `<option value="${esc(g)}">`).join('')}</datalist>`;
     anchor.replaceWith(box);
     const inp = box.querySelector('input'); inp.focus();
     const done = async () => { const v = inp.value.trim(); if (v && !(p.tags || []).includes(v)) await setTags(p, [...(p.tags || []), v]); else draw(); };
@@ -106,8 +102,7 @@ export async function renderPrograms(ctx, view, params) {
   }
   async function refresh() { programs = await ctx.store.listPrograms(); fillTags(); draw(); }
 
-  const closeMenus = () => view.querySelectorAll('.pop-menu').forEach((m) => { m.hidden = true; });
-  view.addEventListener('click', (e) => { if (!e.target.closest('.menu-wrap')) closeMenus(); });
+  wireMenus(view);
   view.querySelector('#prog-q').addEventListener('input', (e) => { state.q = e.target.value; draw(); });
   tagSel.addEventListener('change', () => { state.tag = tagSel.value; draw(); });
   view.querySelector('#new-prog').addEventListener('click', () => programInfoDialog(ctx, null, (p) => { location.hash = `#/programa/${p.id}`; }));
@@ -118,7 +113,7 @@ export async function renderPrograms(ctx, view, params) {
 // ---------- Crear / editar nombre y descripción ----------
 function programInfoDialog(ctx, program, onSaved) {
   const isNew = !program;
-  const m = openModal(`<div class="modal-head"><h2>${isNew ? 'Crear programa' : 'Editar programa'}</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+  const m = openModal(`${modalHead(isNew ? 'Crear programa' : 'Editar programa')}
     <form class="modal-body form" id="f">
       <label>Nombre del programa<input name="name" required maxlength="200" value="${esc(program ? program.name : '')}"></label>
       <label>Descripción <span class="muted">(opcional)</span><textarea name="description" rows="3" placeholder="Escribe una descripción">${esc(program ? program.description || '' : '')}</textarea></label>
@@ -143,8 +138,8 @@ function programInfoDialog(ctx, program, onSaved) {
 
 // ---------- Etiquetas: renombrar o borrar en todos los programas ----------
 function manageTagsDialog(ctx, programs, onDone) {
-  const tags = [...new Set(programs.flatMap((p) => p.tags || []))].sort((a, b) => a.localeCompare(b));
-  const m = openModal(`<div class="modal-head"><h2>Etiquetas</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+  const tags = tagsOf(programs);
+  const m = openModal(`${modalHead('Etiquetas')}
     <div class="modal-body">${tags.length ? `<div class="tag-admin">${tags.map((g) => `<div class="row gap" data-tag="${esc(g)}">
         <input value="${esc(g)}" maxlength="40"><span class="muted small">${programs.filter((p) => (p.tags || []).includes(g)).length} programas</span>
         <button class="btn sm" data-ren>Renombrar</button><button class="btn sm ghost danger" data-rm>Borrar</button></div>`).join('')}</div>`
@@ -172,8 +167,7 @@ async function assignDialog(ctx, program, onDone) {
   ctx.cache.clients = clients;
   const maxDay = Math.max(1, daysOf(program) || (program.weeks || 1) * 7);
   const selected = new Set();
-  const m = openModal(`<div class="modal-head"><div><h2>Asignar programa</h2><div class="muted small">${esc(program.name)}</div></div>
-      <button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+  const m = openModal(`${modalHead('Asignar programa', esc(program.name))}
     <div class="modal-body assign">
       <div class="assign-left"><input id="as-q" type="search" placeholder="Buscar clientes…"><div id="as-list" class="as-list"></div></div>
       <div class="assign-right form">
@@ -225,7 +219,7 @@ async function assignDialog(ctx, program, onDone) {
 async function assignmentsDialog(ctx, program, onDone) {
   const list = await ctx.store.listAssignments(program.id);
   const t = today();
-  const m = openModal(`<div class="modal-head"><h2>Asignaciones</h2><button class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+  const m = openModal(`${modalHead('Asignaciones')}
     <div class="modal-body">${list.length ? `<div class="as-rows">${list.map((a) => `<div class="as-row" data-a="${esc(a.id)}">
         <span class="avatar sm">${esc(initials(a.profiles && a.profiles.full_name))}</span>
         <div class="grow"><a href="#/cliente/${esc(a.client_id)}?d=${a.start_date}"><b>${esc((a.profiles && a.profiles.full_name) || 'Cliente')}</b></a>
@@ -247,7 +241,7 @@ async function assignmentsDialog(ctx, program, onDone) {
 export async function renderProgram(ctx, view, id, params) {
   const program = await ctx.store.getProgram(id);
   if (!program) { view.innerHTML = '<div class="page"><p>Ese programa no existe.</p><a href="#/programas">← Programas</a></div>'; return; }
-  const trunc = (() => { try { return localStorage.getItem('rc-truncate') === '1'; } catch { return false; } })();
+  const trunc = ls.get('rc-truncate') === '1';
   view.innerHTML = `<div class="page wide program-page">
     <a class="back" href="#/programas">← Volver a Programas</a>
     <div class="prog-top">
@@ -282,12 +276,9 @@ export async function renderProgram(ctx, view, id, params) {
   });
   view.querySelector('#trunc').addEventListener('change', (e) => {
     view.querySelector('#prog-grid').classList.toggle('truncate', e.target.checked);
-    try { localStorage.setItem('rc-truncate', e.target.checked ? '1' : '0'); } catch { /* */ }
+    ls.set('rc-truncate', e.target.checked ? '1' : '0');
   });
-  loadAssign();
-  // Para "Empezar en Día N" del diálogo: cuántos días tiene el programa.
-  const refreshDays = async () => { program.program_workouts = (await ctx.store.listProgramWorkouts(id)).map((w) => ({ day: w.day })); };
-  await refreshDays();
-  view.querySelector('#assign').addEventListener('click', () => assignDialog(ctx, program, loadAssign));
-  await renderCalendar(ctx, view.querySelector('#prog-grid'), null, params, { program, onChange: refreshDays });
+  loadAssign().catch((err) => toast(err.message, 'err'));
+  const cal = await renderCalendar(ctx, view.querySelector('#prog-grid'), null, params, { program });
+  view.querySelector('#assign').addEventListener('click', () => assignDialog(ctx, { ...program, program_workouts: cal.days() }, loadAssign));
 }
