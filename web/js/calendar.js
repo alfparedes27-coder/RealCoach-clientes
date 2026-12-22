@@ -6,7 +6,7 @@
 // "día N" se dibuja como una fecha ficticia que empieza un lunes (2001-01-01).
 import {
   esc, uid, today, toDateStr, addDays, startOfWeek, daysBetween, fmtShort, fmtDateTime, dayNum, monthName,
-  cap, computeLabels, itemRx, videoInfo, norm, workoutStatus, MISS_REASONS,
+  cap, computeLabels, itemRx, videoInfo, norm, matcher, workoutStatus, MISS_REASONS,
   toast, openModal, modalHead, confirmDialog, openVideoModal, icon, autoGrow, listenWhile,
 } from './util.js';
 import { ls } from './ls.js';
@@ -966,9 +966,9 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       const q = input.value.trim(); const nq = norm(q);
       close();
       if (!nq || !libReady) return;
-      const starts = [], has = []; // primero los que empiezan así, luego los que lo contienen
-      for (const [key, ex] of lib) { const at = key.indexOf(nq); if (at === 0) starts.push({ ex }); else if (at > 0) has.push({ ex }); }
-      opts = [...starts, ...has].slice(0, 8);
+      const hit = matcher(q), found = [[], [], []]; // empiezan así · contienen la frase · tienen las palabras
+      if (hit) for (const ex of lib.values()) { const at = hit(ex.name); if (at >= 0) found[at].push({ ex }); }
+      opts = found.flatMap((l) => l.sort((a, b) => !a.ex.video_url - !b.ex.video_url)); // con video primero
       if (!lib.has(nq) && q.length >= 2) opts.push({ add: q });
       if (!opts.length) return;
       box = document.createElement('div'); box.className = 'ac-list';

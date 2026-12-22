@@ -1,7 +1,7 @@
 // Vistas del ENTRENADOR: clientes, área del cliente (calendario, comentarios,
 // cumplimiento, fotos), biblioteca y actividad.
 import {
-  esc, today, addDays, startOfWeek, fmtShort, fmtDateTime, dayNum, monthName, youtubeSearchUrl, norm, initials,
+  esc, today, addDays, startOfWeek, fmtShort, fmtDateTime, dayNum, monthName, youtubeSearchUrl, norm, matcher, initials,
   doneRate, rateHTML, MISS_REASONS, toast, copyText, openModal, modalHead, confirmDialog, openVideoModal, wireMenus, listenWhile, icon,
 } from './util.js';
 import { ls } from './ls.js';
@@ -488,10 +488,9 @@ export async function renderLibrary(ctx, view) {
   ctx.cache.exercises = exercises;
   const listEl = view.querySelector('#lib');
   const searchEl = view.querySelector('#q');
-  const keys = new Map(exercises.map((e) => [e.id, norm(e.name)])); // para buscar sin recalcular en cada tecla
   const draw = () => {
-    const q = searchEl.value.trim(); const nq = norm(q);
-    const rows = nq ? exercises.filter((e) => keys.get(e.id).includes(nq)) : exercises;
+    const q = searchEl.value.trim(); const hit = matcher(q);
+    const rows = hit ? exercises.filter((e) => hit(e.name) >= 0) : exercises;
     const noVid = exercises.filter((e) => !e.video_url).length;
     listEl.innerHTML = (noVid ? `<p class="muted small">${noVid} de ${exercises.length} ejercicios todavía no tienen video.</p>` : '') +
       (rows.map((e) => `<div class="lib-row" data-id="${esc(e.id)}">
@@ -505,7 +504,7 @@ export async function renderLibrary(ctx, view) {
   const put = (id, saved) => {
     const k = exercises.findIndex((x) => x.id === id);
     if (k >= 0) exercises.splice(k, 1);
-    if (saved) { exercises.push(saved); exercises.sort((a, b) => a.name.localeCompare(b.name)); keys.set(saved.id, norm(saved.name)); }
+    if (saved) { exercises.push(saved); exercises.sort((a, b) => a.name.localeCompare(b.name)); }
     ctx.cache.exercises = exercises; draw();
   };
   const open = (ex, focus) => exerciseDialog(ctx, ex, { focus, onSaved: (saved) => put(saved.id, saved), onDeleted: (d) => put(d.id) });

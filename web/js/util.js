@@ -115,6 +115,20 @@ export function prescription(it) {
   return parts.join(' · ');
 }
 
+// Búsqueda por palabras: en cualquier orden y sin importar guiones, barras ni espacios ("pull up" = "Pull-up" = "pullup").
+// Devuelve null si no hay nada que buscar; si no, una función que da 0 (empieza así), 1 (contiene la frase), 2 (tiene las palabras) o -1.
+const flat = (s) => norm(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export function matcher(text) {
+  const q = flat(text); if (!q) return null;
+  const words = q.split(' '), tight = q.replace(/ /g, '');
+  return (name) => {
+    const k = flat(name);
+    if (k.startsWith(q)) return 0;
+    if (k.includes(q) || k.replace(/ /g, '').includes(tight)) return 1;
+    return words.every((w) => k.includes(w)) ? 2 : -1;
+  };
+}
+
 export const norm = (s) => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 // Prescripción en texto libre ("4 sets x 10 reps / pausa abajo").

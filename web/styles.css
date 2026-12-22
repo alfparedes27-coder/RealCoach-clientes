@@ -907,7 +907,7 @@ body:not(.dark) .btn.send-link { color: #7a5a00; }
 .ac-opt:hover, .ac-opt.on { background: rgba(var(--accent-rgb), .16); }
 .ac-v { width: 1.1rem; text-align: center; font-size: .7rem; opacity: .5; flex: none; }
 .ac-v.yes { color: var(--accent); opacity: 1; }
-.ac-new { color: var(--accent); font-weight: 600; border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; margin-top: 2px; }
+.ac-new { position: sticky; bottom: -3px; background: inherit; color: var(--accent); font-weight: 600; border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; margin-top: 2px; } /* siempre a la vista */
 .ac-new .ac-v { opacity: 1; font-size: .95rem; font-weight: 700; }
 body:not(.dark) .ac-new { color: #7a5a00; }
 body.dark .ac-list { background: #2a2733; border-color: #4a4458; }
