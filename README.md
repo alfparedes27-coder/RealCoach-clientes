@@ -64,6 +64,13 @@ desde la ficha del cliente → **Enlace de invitado**. Antes de usarlo la primer
 
 Cambiar la contraseña de un cliente: Supabase → Authentication → Users → el usuario → Reset password / Update.
 
+## Pesos con mancuernas
+
+En los ejercicios con mancuernas el cliente escribe el peso de **una sola**: la cajita dice "por mancuerna" y al
+lado le suma el total. También puede tocar si usó 1 o 2. La app lo deduce del nombre (DB, Dumbbell) y de tus
+indicaciones; si se equivoca, al editar el entrenamiento cambia **El cliente anota…** debajo del ejercicio.
+Los registros anteriores al 28 de diciembre de 2026 no dicen si eran por mancuerna o en total, y así se quedan.
+
 ## Idioma (English / Español)
 
 Botón **EN/ES** arriba a la derecha (y en la pantalla de inicio de sesión y en el enlace de invitado).

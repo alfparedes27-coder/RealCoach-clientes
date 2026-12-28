@@ -192,6 +192,20 @@ export const EXACT = {
   'Anota el peso de una sola mancuerna o pesa.': 'Log the weight of a single dumbbell or kettlebell.',
   'Anota el peso total: la barra más todos los discos.': 'Log the total weight: the bar plus all plates.',
   'Anota el peso que marca la máquina o el total que usaste.': 'Log the weight shown on the machine, or the total you used.',
+  'Escribe el peso de una sola mancuerna, no la suma de las dos.': 'Enter the weight of one dumbbell, not both added together.',
+  'Aquí no quedó claro si era por mancuerna o en total. Toca cuántas usaste y revisa el número.': "It wasn't clear here if this was per dumbbell or the total. Tap how many you used and check the number.",
+  '¿Con cuántas mancuernas?': 'How many dumbbells?',
+  '¿por mancuerna o en total?': 'per dumbbell or total?',
+  'una sola mancuerna': 'a single dumbbell',
+  'por mancuerna': 'per dumbbell',
+  'Por mancuerna:': 'Per dumbbell:',
+  'Una mancuerna de:': 'One dumbbell of:',
+  'Mancuernas de': 'Dumbbells of',
+  'Mancuerna de': 'Dumbbell of',
+  'El cliente anota': 'Client logs',
+  'el peso total': 'the total weight',
+  'el peso por mancuerna (usa 2)': 'the weight per dumbbell (uses 2)',
+  'el peso de una mancuerna (usa 1)': 'the weight of one dumbbell (uses 1)',
   'Notas (opcional)': 'Notes (optional)',
   'Ej: la última serie me costó': 'E.g. the last set was hard',
   'Antes de empezar': 'Before you start',
@@ -549,6 +563,7 @@ export const EXACT = {
 };
 
 export const PATTERNS = [
+  [/^· (.+) en total$/, '· $1 total'],
   [/^\+ Agregar "(.+)" a la biblioteca$/, '+ Add "$1" to library'],
   [/^Agregar "(.+)" a la biblioteca$/, 'Add "$1" to library'],
   [/^(.+?) ([▲▼])$/, (m, a, arrow) => (EXACT[a] ? `${EXACT[a]} ${arrow}` : m)],

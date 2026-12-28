@@ -939,6 +939,12 @@ body.dark .ac-list { background: #2a2733; border-color: #4a4458; }
 .wt-w { display: grid; grid-template-columns: 44px 1fr 44px; gap: .3rem; }
 .wt-w button { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: none; color: inherit; font-size: 1.3rem; cursor: pointer; }
 .wt-row input { width: 100%; min-width: 0; min-height: 44px; text-align: center; font-size: 1.15rem; padding: .3rem; }
+.wt-each { grid-column: 2 / -1; margin-top: -.25rem; font-size: .82rem; line-height: 1.25; color: var(--muted); }
+.wt-each b { color: var(--ink); }
+.wt-head .wt-of { font-weight: 700; }
 .wt-same { margin-top: .6rem; min-height: 40px; }
+.ed-db { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin: 2px 0 0; font-size: 11px; font-weight: 400; color: var(--e-dim); }
+.ed-db select { width: auto; max-width: 100%; min-width: 0; min-height: 0; margin: 0; padding: 1px 2px; border: 0; background: transparent; color: var(--e-ink); font: inherit; cursor: pointer; }
+.ed-db option { color: #14121a; background: #fff; }
 .unit-ask .btn { margin-top: .7rem; }
 .ed-ico.dim { opacity: .4; }

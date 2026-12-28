@@ -9,7 +9,7 @@ import {
   cap, computeLabels, itemRx, videoInfo, norm, matcher, workoutStatus, MISS_REASONS,
   toast, openModal, modalHead, confirmDialog, openVideoModal, icon, autoGrow, listenWhile,
 } from './util.js';
-import { resultText, asksWeights, parseSets } from './weights.js';
+import { resultText, asksWeights, parseSets, dumbbells } from './weights.js';
 import { ls } from './ls.js';
 import { tr } from './i18n.js';
 import { exerciseDialog } from './exercise-dialog.js';
@@ -33,6 +33,7 @@ const savePrefs = (p) => ls.set(PREF_KEY, JSON.stringify(p));
 function normItem(it) {
   return { id: it.id || uid(), kind: it.kind || 'exercise', name: it.name || '', video_url: it.video_url || '', rx: itemRx(it), linked: !!it.linked,
     ...(typeof it.weights === 'boolean' && { weights: it.weights }),
+    ...([0, 1, 2].includes(it.db) && { db: it.db }),
     ...(it.kind === 'circuit' && { videos: it.videos || [] }) };
 }
 const cleanCopy = (w) => ({
@@ -316,6 +317,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
             ${circuit ? '' : ico('data-weights', asksWeights(it) ? 'El cliente anota pesos en este ejercicio. Toca para no pedirlos' : 'No se piden pesos. Toca para que el cliente los anote', 'weight', 18, asksWeights(it) ? 'on' : 'dim')}
             ${circuit || isProg ? '' : ico('data-past', 'Ver veces anteriores', 'history', 18)}
           </div>
+          ${asksWeights(it) ? `<label class="ed-db">El cliente anota <select data-db>${[[0, 'el peso total'], [2, 'el peso por mancuerna (usa 2)'], [1, 'el peso de una mancuerna (usa 1)']].map(([v, text]) => `<option value="${v}" ${dumbbells(it) === v ? 'selected' : ''}>${text}</option>`).join('')}</select></label>` : ''}
           ${circuit ? `<div class="ed-links">
             <div class="ed-line"><span class="ac-wrap"><input class="ed-link" placeholder="Enlazar videos de demostración" autocomplete="off"></span>${ico('data-linkvid', 'Agregar video', 'videoplus', 18)}</div>
             ${it.videos.length ? `<div class="ed-tags">${it.videos.map((v, k) => `<span class="ed-tag"><button type="button" data-see="${k}" title="Ver video">${icon('video', 13)} ${esc(v.name)}</button><button type="button" data-unlink="${k}" title="Quitar">${icon('x', 12)}</button></span>`).join('')}</div>` : ''}</div>` : ''}
@@ -834,6 +836,8 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
         if (!parseSets(it).n) { toast('Escribe primero los sets, por ejemplo: 4 sets x 10 reps', 'err'); return; }
         it.weights = !asksWeights(it); change();
       });
+      const db = el.querySelector('[data-db]');
+      if (db) db.addEventListener('change', () => { it.db = Number(db.value); change(); });
       // Cámara: con video lo abre; sin video (+) lo agrega a la biblioteca y al ejercicio.
       act('[data-vid]', () => {
         if (it.video_url) { openVideoModal(it.video_url, it.name); return; }
