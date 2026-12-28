@@ -8,7 +8,7 @@ const PROGRAM_WORKOUT = ['program_id', 'day', 'position', 'kind', 'title', 'note
 const row = (cols, o) => Object.fromEntries(cols.filter((c) => c in o).map((c) => [c, o[c]]));
 const stamped = (cols, o) => ({ ...row(cols, o), updated_at: new Date().toISOString() });
 // Lo que se lee para listas y porcentajes: sin los ejercicios, que son casi todo el peso.
-const LIGHT = 'id, client_id, date, kind, title, completed_at, missed_at, missed_reason, client_comment';
+const LIGHT = 'id, client_id, date, kind, title, completed_at, missed_at, missed_reason, client_comment, completed_auto, activity, draft';
 const EXERCISE = 'id, name, video_url, notes';
 const PHOTOS = 'client-photos';
 const PAGE = 1000; // Supabase no entrega más filas por consulta
@@ -194,6 +194,11 @@ export function createSupabaseStore(url, key) {
       return check(await sb.rpc('set_workout_status', { p_workout_id: id, p_status: status, p_reason: reason }));
     },
 
+    // Actividad del cliente (qué vio y qué videos abrió). La base decide si cuenta como hecho.
+    async trackWorkout(id, seen, videos, day) {
+      return check(await sb.rpc('track_workout', { p_workout_id: id, p_seen: seen, p_videos: videos, p_day: day }));
+    },
+
     // ---------- Comentarios ----------
     async listComments(workoutId) { return check(await sb.from('comments').select('*').eq('workout_id', workoutId).order('created_at')); },
     // Los del calendario: se piden por fechas, a la vez que los entrenamientos.
@@ -207,6 +212,18 @@ export function createSupabaseStore(url, key) {
     },
     async addComment({ workout_id, item_id = null, body }) {
       return check(await sb.from('comments').insert({ workout_id, item_id, body: body.trim() }).select().single());
+    },
+
+    // Kilos o libras: lo elige cada cliente.
+    async setUnit(unit) { check(await sb.rpc('set_unit', { p_unit: unit })); },
+
+    // ---------- Equipo (texto) ----------
+    async getEquipment(clientId) {
+      return check(await sb.from('client_equipment').select('*').eq('client_id', clientId).maybeSingle()) || { client_id: clientId, body: '', detected: '' };
+    },
+    // detected (lista reconocida) solo la cambia el entrenador; sin valor queda como está.
+    async saveEquipment(clientId, body, detected = null) {
+      return check(await sb.rpc('save_equipment', { p_client: clientId, p_body: body, p_detected: detected }));
     },
 
     // ---------- Fotos del equipo ----------
@@ -370,6 +387,10 @@ export function createGuestStore(url, key, token) {
     },
     async setStatus(id, status, reason = null) {
       return check(await sb.rpc('guest_set_status', { p_token: token, p_workout_id: id, p_status: status, p_reason: reason }));
+    },
+    async setUnit(unit) { check(await sb.rpc('guest_set_unit', { p_token: token, p_unit: unit })); },
+    async track(id, seen, videos, day) {
+      return check(await sb.rpc('guest_track', { p_token: token, p_workout_id: id, p_seen: seen, p_videos: videos, p_day: day }));
     },
   };
 }

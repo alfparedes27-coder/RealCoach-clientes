@@ -919,3 +919,26 @@ body.dark .ac-list { background: #2a2733; border-color: #4a4458; }
 .ex-vid-state.ok { color: #37b88f; opacity: 1; font-weight: 600; }
 .ex-vid-state.bad { color: #f24f3d; opacity: 1; }
 .ex-prev .video { max-width: 360px; }
+
+/* Equipo del cliente y entrenamientos detectados */
+.equip { display: grid; gap: .6rem; margin-bottom: 1rem; }
+.equip textarea { width: 100%; }
+.equip .btn { justify-self: start; }
+.chip.opened { background: var(--amber-bg); color: var(--amber); }
+.big-card.st-opened { border-left-color: var(--amber); }
+
+/* Pesos por set */
+.wt { margin: .7rem 0; border: 1px solid var(--line); border-radius: 12px; padding: .6rem .8rem; }
+.wt summary { cursor: pointer; font-weight: 700; min-height: 32px; display: list-item; }
+.wt-top { display: flex; gap: .8rem; align-items: center; justify-content: space-between; margin: .5rem 0; }
+.wt-unit { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.wt-unit button { min-width: 44px; min-height: 40px; border: 0; background: none; color: inherit; font-weight: 700; cursor: pointer; }
+.wt-unit button.on { background: var(--accent); color: #14121a; }
+.wt-row { display: grid; grid-template-columns: 3.2rem 1fr 4.2rem; gap: .6rem; align-items: center; margin-top: .45rem; }
+.wt-head { font-size: .85rem; color: var(--muted); text-align: center; margin-top: 0; }
+.wt-w { display: grid; grid-template-columns: 44px 1fr 44px; gap: .3rem; }
+.wt-w button { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: none; color: inherit; font-size: 1.3rem; cursor: pointer; }
+.wt-row input { width: 100%; min-width: 0; min-height: 44px; text-align: center; font-size: 1.15rem; padding: .3rem; }
+.wt-same { margin-top: .6rem; min-height: 40px; }
+.unit-ask .btn { margin-top: .7rem; }
+.ed-ico.dim { opacity: .4; }

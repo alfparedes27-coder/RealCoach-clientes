@@ -98,6 +98,23 @@ function seed() {
   return { profiles: [coach, maria, jorge, rosa], exercises, workouts, comments, photos: [], programs: [prog], pworkouts, assignments: [], notes: [{ id: uid(), client_id: maria.id, due: addDays(t, -((new Date().getDay() + 6) % 7)), body: 'Fase 2 · semana 1', color: 'green' }] };
 }
 
+// Misma regla que record_activity (VERSIÓN 12 de schema.sql).
+function recordActivity(w, seen, videos, day) {
+  const now = new Date().toISOString();
+  w.activity = w.activity || {};
+  const days = w.activity.days = w.activity.days || {};
+  const cur = days[day] = days[day] || { a: now, s: [], v: [] };
+  const n = w.items.length, total = w.items.reduce((a, it) => a + (it.video_url ? 1 : 0) + (it.videos || []).length, 0), need = Math.ceil(n / 2);
+  cur.z = now; cur.s = [...new Set([...cur.s, ...seen])]; cur.v = [...new Set([...cur.v, ...videos])];
+  w.activity.opened = w.activity.opened || now; w.activity.last = now;
+  const logged = Object.values(w.results || {}).filter((x) => (x.text || '').trim() || (x.sets || []).some((y) => y.w)).length;
+  const ok = (n > 0 && logged >= need) || cur.s.length >= need && ((new Date(now) - new Date(cur.a)) / 60000 >= 10
+    || (total > 0 && day >= w.date && cur.v.length >= Math.min(total, Math.max(2, need))));
+  if (ok && !w.completed_at && !w.missed_at && !w.activity.off) { w.completed_at = now; w.completed_auto = true; }
+  return { activity: w.activity, completed_at: w.completed_at, completed_auto: !!w.completed_auto };
+}
+const clearAuto = (w, status) => { if (status === 'clear' && w.completed_auto) w.activity = { ...w.activity, off: true }; w.completed_auto = false; };
+
 export function createDemoStore() {
   let db = JSON.parse(ls.get(KEY) || 'null');
   if (!db || !db.profiles) db = seed();
@@ -174,7 +191,7 @@ export function createDemoStore() {
     async getWorkout(id) { const w = db.workouts.find((x) => x.id === id && visible(x)); return w ? clone(w) : null; },
     async saveWorkout(w) {
       const row = { ...w, updated_at: new Date().toISOString() };
-      for (const k of ['completed_at', 'missed_at', 'missed_reason', 'results', 'client_comment']) delete row[k]; // eso solo lo cambia quien entrena
+      for (const k of ['activity', 'completed_auto', 'completed_at', 'missed_at', 'missed_reason', 'results', 'client_comment']) delete row[k]; // eso solo lo cambia quien entrena
       const cur = row.id && db.workouts.find((x) => x.id === row.id);
       if (cur) { Object.assign(cur, row); save(); return clone(cur); }
       const nw = { kind: 'workout', notes: '', draft: false, ...row, id: uid(), results: {}, completed_at: null, missed_at: null, missed_reason: null, client_comment: '' };
@@ -189,13 +206,15 @@ export function createDemoStore() {
     async logWorkout(id, results, comment, completed) {
       const w = db.workouts.find((x) => x.id === id);
       w.results = results; w.client_comment = comment;
-      w.completed_at = completed ? (w.completed_at || new Date().toISOString()) : null;
+      w.completed_at = completed ? (w.completed_at || new Date().toISOString()) : w.completed_auto ? w.completed_at : null;
+      if (completed) w.completed_auto = false;
       if (completed) { w.missed_at = null; w.missed_reason = null; }
       save(); return clone(w);
     },
     async setStatus(id, status, reason = null) {
       const w = db.workouts.find((x) => x.id === id);
       const now = new Date().toISOString();
+      clearAuto(w, status);
       w.completed_at = status === 'done' ? (w.completed_at || now) : null;
       w.missed_at = status === 'missed' ? (w.missed_at || now) : null;
       w.missed_reason = status === 'missed' ? (reason || null) : null;
@@ -228,6 +247,15 @@ export function createDemoStore() {
       db.comments.push(c); save(); return clone(c);
     },
 
+    async trackWorkout(id, seen, videos, day) { const w = db.workouts.find((x) => x.id === id); const o = recordActivity(w, seen, videos, day); save(); return clone(o); },
+    async setUnit(unit) { const p = db.profiles.find((x) => x.id === me.id); p.unit = unit; me.unit = unit; save(); },
+    async getEquipment(clientId) { return clone((db.equipment || {})[clientId] || { client_id: clientId, body: '', detected: '' }); },
+    async saveEquipment(clientId, body, detected = null) {
+      db.equipment = db.equipment || {};
+      const e = db.equipment[clientId] = { client_id: clientId, detected: '', ...db.equipment[clientId], body: body.trim(), updated_at: new Date().toISOString() };
+      if (detected !== null && me.role === 'coach' && detected.trim() !== e.detected) { e.detected = detected.trim(); e.detected_at = e.updated_at; }
+      save(); return clone(e);
+    },
     async listPhotos(clientId) { return clone(db.photos.filter((p) => p.client_id === clientId)).sort((a, b) => (a.created_at < b.created_at ? 1 : -1)); },
     async uploadPhoto(clientId, blob, caption) {
       const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
@@ -357,7 +385,7 @@ export function createDemoGuestStore(token) {
   const find = (db, id) => { const l = active(db); if (!l) throw new Error('Este enlace ya no está activo.');
     const w = (db.workouts || []).find((x) => x.id === id && x.client_id === l.client_id && x.kind !== 'rest' && !x.draft && x.date >= l.start_date && x.date <= l.end_date);
     if (!w) throw new Error('No autorizado'); return w; };
-  const out = (w) => ({ id: w.id, results: w.results, client_comment: w.client_comment, completed_at: w.completed_at, missed_at: w.missed_at, missed_reason: w.missed_reason });
+  const out = (w) => ({ id: w.id, results: w.results, client_comment: w.client_comment, completed_at: w.completed_at, completed_auto: !!w.completed_auto, missed_at: w.missed_at, missed_reason: w.missed_reason });
   const write = (db) => ls.set(KEY, JSON.stringify(db));
   return {
     mode: 'demo',
@@ -368,22 +396,26 @@ export function createDemoGuestStore(token) {
       const c = db.profiles.find((p) => p.id === l.client_id) || {};
       const ws = db.workouts.filter((w) => w.client_id === l.client_id && !w.draft && w.date >= l.start_date && w.date <= l.end_date)
         .sort((a, b) => (a.date === b.date ? (a.position || 0) - (b.position || 0) : a.date < b.date ? -1 : 1))
-        .map(({ id, date, position, kind, title, notes, warmup, cooldown, items, results, client_comment, completed_at, missed_at, missed_reason }) =>
-          ({ id, date, position, kind, title, notes, warmup, cooldown, items, results, client_comment, completed_at, missed_at, missed_reason }));
-      return { ok: true, name: (c.full_name || '').trim().split(' ')[0], start_date: l.start_date, end_date: l.end_date, workouts: JSON.parse(JSON.stringify(ws)) };
+        .map(({ id, date, position, kind, title, notes, warmup, cooldown, items, results, client_comment, completed_at, completed_auto, activity, missed_at, missed_reason }) =>
+          ({ id, date, position, kind, title, notes, warmup, cooldown, items, results, client_comment, completed_at, completed_auto, activity, missed_at, missed_reason }));
+      return { ok: true, name: (c.full_name || '').trim().split(' ')[0], unit: c.unit || null, start_date: l.start_date, end_date: l.end_date, workouts: JSON.parse(JSON.stringify(ws)) };
     },
     async log(id, results, comment, completed) {
       const db = load(); const w = find(db, id);
       Object.assign(w, { results: results || {}, client_comment: (comment || '').trim() || null,
-        completed_at: completed ? (w.completed_at || new Date().toISOString()) : null,
+        completed_at: completed ? (w.completed_at || new Date().toISOString()) : w.completed_auto ? w.completed_at : null,
+        completed_auto: !!w.completed_auto && !completed,
         missed_at: completed ? null : w.missed_at, missed_reason: completed ? null : w.missed_reason });
       write(db); return out(w);
     },
     async setStatus(id, status, reason = null) {
       const db = load(); const w = find(db, id);
+      clearAuto(w, status);
       Object.assign(w, { completed_at: status === 'done' ? (w.completed_at || new Date().toISOString()) : null,
         missed_at: status === 'missed' ? (w.missed_at || new Date().toISOString()) : null, missed_reason: status === 'missed' ? reason : null });
       write(db); return out(w);
     },
+    async setUnit(unit) { const db = load(); db.profiles.find((p) => p.id === active(db).client_id).unit = unit; write(db); },
+    async track(id, seen, videos, day) { const db = load(); const o = recordActivity(find(db, id), seen, videos, day); write(db); return o; },
   };
 }

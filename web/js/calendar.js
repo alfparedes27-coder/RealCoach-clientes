@@ -9,6 +9,7 @@ import {
   cap, computeLabels, itemRx, videoInfo, norm, matcher, workoutStatus, MISS_REASONS,
   toast, openModal, modalHead, confirmDialog, openVideoModal, icon, autoGrow, listenWhile,
 } from './util.js';
+import { resultText, asksWeights, parseSets } from './weights.js';
 import { ls } from './ls.js';
 import { tr } from './i18n.js';
 import { exerciseDialog } from './exercise-dialog.js';
@@ -31,6 +32,7 @@ const savePrefs = (p) => ls.set(PREF_KEY, JSON.stringify(p));
 
 function normItem(it) {
   return { id: it.id || uid(), kind: it.kind || 'exercise', name: it.name || '', video_url: it.video_url || '', rx: itemRx(it), linked: !!it.linked,
+    ...(typeof it.weights === 'boolean' && { weights: it.weights }),
     ...(it.kind === 'circuit' && { videos: it.videos || [] }) };
 }
 const cleanCopy = (w) => ({
@@ -249,12 +251,13 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     const blocks = groups(items).map((g) => `<div class="tc-group ${g.length > 1 ? 'linked' : ''}">${g.map(({ it: raw, i }) => {
       const it = normItem(raw);
       const res = (w.results || {})[it.id];
-      const m = res && res.text ? 'ok' : mark;
+      const did = resultText(res, { both: true });
+      const m = did ? 'ok' : mark;
       return `<div class="tc-ex">
         <span class="tc-mark">${m === 'ok' ? `<i class="ok">${icon('check', 11)}</i>` : m === 'no' ? `<i class="no">${icon('x', 11)}</i>` : ''}</span>
         <div class="tc-ex-body"><div class="tc-ex-name">${labels[i]}) ${esc(it.name || (it.kind === 'circuit' ? 'Circuito' : 'Ejercicio'))}</div>
           ${it.rx ? `<div class="tc-rx pre">${esc(it.rx)}</div>` : ''}
-          ${pf.results && res && res.text ? `<div class="tc-result pre">${esc(res.text)}</div>` : ''}</div></div>`;
+          ${pf.results && did ? `<div class="tc-result pre">${esc(did)}</div>` : ''}</div></div>`;
     }).join('')}</div>`).join('');
     return `<div class="tc-card st-${st.key} ${w.draft ? 'draft' : ''} ${isSel ? 'selected' : ''}" data-id="${esc(w.id)}" draggable="true" tabindex="0">
       ${head(w.title || 'Entrenamiento')}
@@ -263,9 +266,11 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       ${blocks}
       ${w.cooldown ? `<div class="tc-cool pre">${esc(w.cooldown)}</div>` : ''}
       ${pf.comments && w.client_comment ? `<div class="tc-ccomment"><b>${esc(firstName(client))}</b><div class="pre">${esc(w.client_comment)}</div></div>` : ''}
-      ${(st.key === 'missed' || ncom || w.draft) ? `<div class="tc-foot">
+      ${(st.key === 'missed' || st.key === 'opened' || w.completed_auto || ncom || w.draft) ? `<div class="tc-foot">
         ${w.draft ? '<span class="chip draft">Borrador</span>' : ''}
         ${st.key === 'missed' ? `<span class="chip missed">Faltó${w.missed_reason ? ' · ' + esc(w.missed_reason) : ''}</span>` : ''}
+        ${w.completed_auto && st.key === 'done' ? '<span class="chip done" title="Lo abrió y lo siguió, pero no tocó Terminé">Detectado</span>' : ''}
+        ${st.key === 'opened' ? `<span class="chip opened">${st.text}</span>` : ''}
         ${ncom ? `<span class="tc-ncom">${icon('msg', 13)} ${ncom}</span>` : ''}</div>` : ''}
     </div>`;
   }
@@ -285,7 +290,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
     const status = saved && !isRest && d.date <= t ? `<div class="ed-status">
         <button class="seg ${st.key === 'done' ? 'on ok' : ''}" data-st="done">✓ Hecho</button>
         <button class="seg ${st.key === 'missed' ? 'on no' : ''}" data-st="missed">✕ Faltó</button>
-        <button class="seg ${st.key === 'unlogged' || st.key === 'today' ? 'on' : ''}" data-st="clear">Sin registrar</button>
+        <button class="seg ${['unlogged', 'today', 'opened'].includes(st.key) ? 'on' : ''}" data-st="clear">Sin registrar</button>
         ${st.key === 'missed' ? `<select class="ed-reason" aria-label="Motivo"><option value="">Motivo…</option>${MISS_REASONS.map((r) => `<option ${d.missed_reason === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>` : ''}
       </div>` : '';
     const items = d.items.map((it, i) => {
@@ -308,12 +313,13 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
           </div>
           <div class="ed-line top">
             <textarea class="ed-rx" rows="1" placeholder="${circuit ? 'Ejercicios del circuito, rondas, tiempo…' : 'Series, reps, tempo, descanso, etc.'}">${esc(it.rx)}</textarea>
+            ${circuit ? '' : ico('data-weights', asksWeights(it) ? 'El cliente anota pesos en este ejercicio. Toca para no pedirlos' : 'No se piden pesos. Toca para que el cliente los anote', 'weight', 18, asksWeights(it) ? 'on' : 'dim')}
             ${circuit || isProg ? '' : ico('data-past', 'Ver veces anteriores', 'history', 18)}
           </div>
           ${circuit ? `<div class="ed-links">
             <div class="ed-line"><span class="ac-wrap"><input class="ed-link" placeholder="Enlazar videos de demostración" autocomplete="off"></span>${ico('data-linkvid', 'Agregar video', 'videoplus', 18)}</div>
             ${it.videos.length ? `<div class="ed-tags">${it.videos.map((v, k) => `<span class="ed-tag"><button type="button" data-see="${k}" title="Ver video">${icon('video', 13)} ${esc(v.name)}</button><button type="button" data-unlink="${k}" title="Quitar">${icon('x', 12)}</button></span>`).join('')}</div>` : ''}</div>` : ''}
-          ${res && res.text ? `<div class="client-result"><b>${esc(firstName(client))} hizo:</b> ${esc(res.text)}</div>` : ''}
+          ${resultText(res) ? `<div class="client-result pre"><b>${esc(firstName(client))} hizo:</b> ${esc(resultText(res, { both: true }))}</div>` : ''}
           ${talk(it.id) ? threadHTML(commentsFor(d.id, it.id), client, d.id, it.id, { compact: true }) : ''}
           ${last ? '' : `<button type="button" class="ed-ss ${it.linked ? 'on' : ''}" data-link="${i}">${it.linked ? '−' : '+'} <span>Superset</span></button>`}
         </div>`;
@@ -824,6 +830,10 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       }
       name.addEventListener('change', () => { const hit = lib.get(norm(name.value)); if (hit) useExercise(i, hit); });
       wireAutocomplete(name, (ex) => useExercise(i, ex), (text) => newExercise(i, text));
+      act('[data-weights]', () => {
+        if (!parseSets(it).n) { toast('Escribe primero los sets, por ejemplo: 4 sets x 10 reps', 'err'); return; }
+        it.weights = !asksWeights(it); change();
+      });
       // Cámara: con video lo abre; sin video (+) lo agrega a la biblioteca y al ejercicio.
       act('[data-vid]', () => {
         if (it.video_url) { openVideoModal(it.video_url, it.name); return; }
@@ -839,7 +849,8 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
       try {
         const w = await ctx.store.setStatus(d.id, status, reason);
         Object.assign(workouts.find((x) => x.id === d.id), w);
-        d.completed_at = w.completed_at; d.missed_at = w.missed_at; d.missed_reason = w.missed_reason; draw();
+        d.completed_at = w.completed_at; d.missed_at = w.missed_at; d.missed_reason = w.missed_reason;
+        d.completed_auto = w.completed_auto; d.activity = w.activity; draw();
       } catch (err) { toast(err.message, 'err'); }
     };
     on('[data-st]', (b) => setStatus(b.dataset.st, b.dataset.st === 'missed' ? (d.missed_reason || null) : null));
@@ -924,7 +935,7 @@ export async function renderCalendar(ctx, root, client, params, P = null) {
         const st = workoutStatus(w);
         return `<section class="past-w"><h3>${esc(w.title || 'Entrenamiento')} <span class="muted">· ${esc(cap(fmtShort(w.date)))} ${w.date.slice(0, 4)}</span> <span class="chip ${st.key}">${st.text}</span></h3>
           ${w.items.map((it, i) => { const res = (w.results || {})[it.id]; return it.name !== name ? '' : `<div class="past-it"><span class="past-l">${labels[i]}</span><div class="grow"><b>${esc(it.name)}</b>
-            <div class="pre small own-text">${esc(itemRx(it))}</div><div class="past-r">${res && res.text ? `<span class="pre own-text">${esc(res.text)}</span>` : '<i>Sin resultados anotados</i>'}</div></div></div>`; }).join('')}
+            <div class="pre small own-text">${esc(itemRx(it))}</div><div class="past-r">${resultText(res) ? `<span class="pre own-text">${esc(resultText(res, { both: true }))}</span>` : '<i>Sin resultados anotados</i>'}</div></div></div>`; }).join('')}
           <button class="linkish small" data-go="${esc(w.id)}" data-d="${w.date}">Ver entrenamiento</button></section>`;
       }).join('') || '<p class="muted">No hay entrenamientos anteriores con este ejercicio.</p>';
       body.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', async () => {

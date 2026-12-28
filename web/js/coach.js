@@ -2,7 +2,7 @@
 // cumplimiento, fotos), biblioteca y actividad.
 import {
   esc, today, addDays, startOfWeek, fmtShort, fmtDateTime, dayNum, monthName, youtubeSearchUrl, norm, matcher, initials,
-  doneRate, rateHTML, MISS_REASONS, toast, copyText, openModal, modalHead, confirmDialog, openVideoModal, wireMenus, listenWhile, icon,
+  doneRate, rateHTML, MISS_REASONS, toast, copyText, openModal, modalHead, confirmDialog, openVideoModal, wireMenus, listenWhile, icon, workoutStatus,
 } from './util.js';
 import { ls } from './ls.js';
 import { tr } from './i18n.js';
@@ -172,6 +172,7 @@ function editClientDialog(ctx, client) {
     <form class="modal-body form" id="f">
       <label>Nombre<input name="full_name" required value="${esc(client.full_name || '')}"></label>
       <label>Notas privadas (solo tú las ves)<textarea name="notes" rows="4" placeholder="Lesiones, objetivos, horarios…">${esc(client.notes || '')}</textarea></label>
+      <label>Anota sus pesos en<select name="unit"><option value="">Lo elige al entrar</option><option value="kg" ${client.unit === 'kg' ? 'selected' : ''}>Kilos (kg)</option><option value="lb" ${client.unit === 'lb' ? 'selected' : ''}>Libras (lb)</option></select></label>
       <label class="check"><input type="checkbox" name="active" ${client.active !== false ? 'checked' : ''}> Cliente activo</label>
       <p class="muted small">Correo de acceso: ${esc(client.email || '')}. Para cambiar su contraseña: Supabase → Authentication → Users.</p>
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar</button></div>
@@ -180,7 +181,7 @@ function editClientDialog(ctx, client) {
     e.preventDefault();
     const fd = new FormData(e.target);
     try {
-      await ctx.store.updateProfile(client.id, { full_name: fd.get('full_name'), notes: fd.get('notes'), active: fd.get('active') === 'on' });
+      await ctx.store.updateProfile(client.id, { full_name: fd.get('full_name'), notes: fd.get('notes'), active: fd.get('active') === 'on', unit: fd.get('unit') || null });
       ctx.cache.clients = null; m.close(); toast('Guardado'); ctx.rerender();
     } catch (err) { toast(err.message, 'err'); }
   });
@@ -404,6 +405,8 @@ async function renderCompliance(ctx, root, client, params) {
       return { ws, done: list.filter((w) => w.completed_at).length, missed: list.filter((w) => !w.completed_at && w.missed_at).length, unlogged: list.filter((w) => !w.completed_at && !w.missed_at).length };
     });
     const tot = weeks.reduce((a, w) => ({ done: a.done + w.done, missed: a.missed + w.missed, unlogged: a.unlogged + w.unlogged }), { done: 0, missed: 0, unlogged: 0 });
+    const auto = counted.filter((w) => w.completed_at && w.completed_auto).length;
+    const never = counted.filter((w) => workoutStatus(w).text === 'Nunca lo abrió').length;
     const assigned = tot.done + tot.missed + tot.unlogged;
     const pct = assigned ? Math.round((tot.done / assigned) * 100) : 0;
     const reasons = {};
@@ -438,9 +441,9 @@ async function renderCompliance(ctx, root, client, params) {
       </div>
       <div class="kpis">
         <div class="kpi big"><span>Cumplimiento</span><b>${assigned ? pct + '%' : '—'}</b><small>${tot.done} de ${assigned} hechos</small></div>
-        <div class="kpi"><span>Hechos</span><b class="t-done">${tot.done}</b></div>
+        <div class="kpi"><span>Hechos</span><b class="t-done">${tot.done}</b>${auto ? `<small>${auto} detectados por la app</small>` : ''}</div>
         <div class="kpi"><span>Faltó</span><b class="t-missed">${tot.missed}</b></div>
-        <div class="kpi"><span>Sin registrar</span><b class="t-unlogged">${tot.unlogged}</b></div>
+        <div class="kpi"><span>Sin registrar</span><b class="t-unlogged">${tot.unlogged}</b>${never ? `<small>${never} nunca abiertos</small>` : ''}</div>
       </div>
       <section class="panel"><h3>Entrenamientos por semana</h3>
         <div class="legend"><span><i class="b-done"></i>Hechos</span><span><i class="b-missed"></i>Faltó</span><span><i class="b-unlogged"></i>Sin registrar</span></div>
@@ -453,13 +456,15 @@ async function renderCompliance(ctx, root, client, params) {
         <section class="panel"><h3>No hechos <span class="muted small">(corrige lo que falte antes de mostrarlo)</span></h3>
           ${pending.length ? `<div class="pend">${pending.map((w) => `<div class="pend-row" data-id="${esc(w.id)}">
               <span class="pend-date">${esc(fmtShort(w.date))}</span><span class="grow">${esc(w.title || 'Entrenamiento')}</span>
-              ${w.missed_at ? `<span class="chip missed">Faltó${w.missed_reason ? ' · ' + esc(w.missed_reason) : ''}</span>` : '<span class="chip unlogged">Sin registrar</span>'}
+              ${w.missed_at ? `<span class="chip missed">Faltó${w.missed_reason ? ' · ' + esc(w.missed_reason) : ''}</span>` : `<span class="chip ${workoutStatus(w).key}">${workoutStatus(w).text}</span>`}
               <button class="btn sm ghost" data-st="done" title="Marcar como hecho">✓</button>
               <select data-miss aria-label="Marcar como faltó"><option value="">Faltó…</option>${MISS_REASONS.map((r) => `<option>${esc(r)}</option>`).join('')}</select>
             </div>`).join('')}</div>` : '<p class="muted">Todo lo programado está hecho. 💪</p>'}
         </section>
       </div>
       <p class="muted small">Cuenta solo días pasados (y hoy si ya está marcado). Los días de descanso no cuentan. "Sin registrar" = nadie marcó si se hizo o no.</p>
+      <p class="muted small">"Detectado" = lo abrió, vio al menos la mitad de los ejercicios y siguió los videos o lo usó 10 minutos o más. Si no fue así, corrígelo en el calendario.</p>
+      ${client.has_access === false && client.source !== 'guest' ? '<p class="muted small">Este cliente no tiene cuenta: solo se detecta lo que abra con un enlace de invitado.</p>' : ''}
     </div>`;
 
     root.querySelector('#copy-sum').addEventListener('click', () => copyText(summary, 'Resumen copiado'));

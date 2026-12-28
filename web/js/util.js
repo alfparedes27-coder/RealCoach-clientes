@@ -1,5 +1,6 @@
 // Utilidades compartidas: fechas, videos, etiquetas A1/A2, escape de HTML.
 import { getLang } from './i18n.js';
+import { resultText } from './weights.js';
 
 export const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -145,13 +146,20 @@ export function itemRx(it) {
 
 export const MISS_REASONS = ['Viaje', 'Enfermedad', 'Trabajo', 'Lesión o dolor', 'Sin motivo'];
 
+// Desde esta fecha la app registra si el cliente abrió cada entrenamiento. De antes no se sabe.
+export const TRACK_FROM = '2026-12-28';
+export const opened = (w) => !!(w.activity && w.activity.opened);
+
 // Estado de un entrenamiento para mostrar etiquetas de color.
 export function workoutStatus(w) {
   if (w.kind === 'rest') return { key: 'rest', text: 'Descanso' };
-  if (w.completed_at) return { key: 'done', text: 'Hecho' };
+  if (w.completed_at) return { key: 'done', text: w.completed_auto ? 'Hecho (detectado)' : 'Hecho' };
   if (w.missed_at) return { key: 'missed', text: 'Faltó' };
   const d = daysBetween(today(), w.date);
-  if (d < 0) return { key: 'unlogged', text: 'Sin registrar' };
+  if (d < 0) {
+    if (opened(w)) return { key: 'opened', text: 'Abierto, sin terminar' };
+    return { key: 'unlogged', text: w.date >= TRACK_FROM && !w.draft ? 'Nunca lo abrió' : 'Sin registrar' };
+  }
   if (d === 0) return { key: 'today', text: 'Hoy' };
   return { key: 'pending', text: 'Pendiente' };
 }
@@ -193,7 +201,8 @@ export function exerciseHistory(workouts, name, beforeWorkoutId, limit = 5) {
     for (const it of w.items || []) {
       if (norm(it.name) === n) {
         const r = (w.results || {})[it.id];
-        if (r && r.text && r.text.trim()) out.push({ date: w.date, text: r.text, presc: itemRx(it) });
+        const text = resultText(r);
+        if (text) out.push({ date: w.date, text, presc: itemRx(it) });
       }
     }
     if (out.length >= limit) break;
@@ -284,6 +293,7 @@ const ICONS = {
   cam: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  weight: '<path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11"/>',
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
   plus: '<circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',

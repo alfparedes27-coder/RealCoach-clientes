@@ -1,7 +1,8 @@
 // Vista del INVITADO: se abre con un enlace temporal, sin usuario ni contraseña.
 // Solo muestra los entrenamientos del enlace; todo lo valida la base de datos.
 import { getLang } from './i18n.js';
-import { esc, today, fmtLong, fmtShort, themeBtn } from './util.js';
+import { esc, today, fmtLong, fmtShort, themeBtn, toast } from './util.js';
+import { unitScreen } from './weights.js';
 import { bigCard, workoutSheet } from './workout-sheet.js';
 
 const langButton = () => `<button class="lang-btn" data-lang title="${getLang() === 'en' ? 'Cambiar a español' : 'Switch to English'}">${getLang() === 'en' ? 'Español' : 'English'}</button>`;
@@ -21,14 +22,25 @@ export async function renderGuest(app, store, token, workoutId, state) {
       <p>Venció o tu entrenador lo desactivó. Si todavía lo necesitas, pídele uno nuevo.</p></div></div>`);
     return;
   }
+  if (!data.unit || state.askUnit) {
+    app.innerHTML = frame(unitScreen(data.name, data.unit));
+    app.querySelectorAll('[data-setunit]').forEach((b) => b.addEventListener('click', async () => {
+      b.disabled = true;
+      try { await store.setUnit(b.dataset.setunit); data.unit = b.dataset.setunit; state.askUnit = false; await renderGuest(app, store, token, workoutId, state); window.scrollTo(0, 0); }
+      catch (err) { b.disabled = false; toast(err.message, 'err'); }
+    }));
+    return;
+  }
   const home = `#/invitado/${esc(token)}`;
   const ws = data.workouts || [];
   const w = workoutId && ws.find((x) => x.id === workoutId && x.kind !== 'rest');
   if (w) {
     workoutSheet(app, {
-      w, history: ws, frame, back: `<a class="back big" href="${home}">← Volver</a>`,
+      w, history: ws, frame, unit: data.unit, back: `<a class="back big" href="${home}">← Volver</a>`,
       log: (results, comment, completed) => store.log(w.id, results, comment, completed),
       miss: (reason) => store.setStatus(w.id, 'missed', reason),
+      clear: () => store.setStatus(w.id, 'clear'),
+      track: (seen, videos, day) => store.track(w.id, seen, videos, day),
       comments: (comment) => `<section class="cblock"><h2>Comentario para tu entrenador</h2>
         <textarea id="gcomment" rows="3" placeholder="¿Cómo te sentiste? ¿Alguna molestia?">${esc(comment)}</textarea></section>`,
       wire({ setComment }) { app.querySelector('#gcomment').addEventListener('input', (e) => setComment(e.target.value)); },
@@ -48,6 +60,8 @@ export async function renderGuest(app, store, token, workoutId, state) {
     ${next.length ? `<h2 class="sec">${todays.length || past.length ? 'Próximos días' : 'Tus entrenamientos'}</h2>${cards(next)}` : ''}
     ${past.length ? `<h2 class="sec">Días anteriores</h2>${cards(past)}` : ''}
     <p class="muted small center guest-foot">Este enlace funciona hasta el ${esc(fmtLong(data.end_date))}. No lo compartas: es solo para ti.</p>
+    <p class="muted center">${data.unit === 'kg' ? 'Anotas tus pesos en kilos.' : 'Anotas tus pesos en libras.'} <button class="linkish" id="unit">Cambiar</button></p>
     <p class="center">${langButton()}</p>
   </div>`);
+  app.querySelector('#unit').addEventListener('click', () => { state.askUnit = true; renderGuest(app, store, token, workoutId, state); window.scrollTo(0, 0); });
 }

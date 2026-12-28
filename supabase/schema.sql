@@ -1095,3 +1095,420 @@ begin
   return v_n;
 end;
 $$;
+
+-- =====================================================================
+--  VERSIÓN 12 · Entrenamientos detectados, equipo del cliente y pesos en kilos o libras
+--  Se puede ejecutar de nuevo sin perder datos.
+-- =====================================================================
+-- activity: qué abrió el cliente. {opened, last, off, days: {"2026-12-28": {a, z, s: [ejercicios vistos], v: [videos abiertos]}}}
+-- completed_auto: la app lo dio por hecho por esa actividad; nadie tocó "Terminé".
+alter table public.workouts add column if not exists activity jsonb not null default '{}'::jsonb;
+alter table public.workouts add column if not exists completed_auto boolean not null default false;
+
+-- Kilos o libras: en qué anota sus pesos cada cliente (null = todavía no eligió).
+alter table public.profiles add column if not exists unit text check (unit in ('kg', 'lb'));
+
+create or replace function public.set_unit(p_unit text)
+returns void
+language plpgsql security definer
+set search_path = public
+as $$
+begin
+  update public.profiles set unit = p_unit where id = auth.uid();
+  if not found then raise exception 'No autorizado'; end if;
+end;
+$$;
+revoke all on function public.set_unit(text) from public, anon;
+grant execute on function public.set_unit(text) to authenticated;
+
+create or replace function public.guest_set_unit(p_token text, p_unit text)
+returns void
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  l public.guest_links;
+begin
+  l := public.guest_link_active(p_token);
+  if l.id is null then raise exception 'Este enlace ya no está activo.'; end if;
+  update public.profiles set unit = p_unit where id = l.client_id;
+end;
+$$;
+revoke all on function public.guest_set_unit(text, text) from public;
+grant execute on function public.guest_set_unit(text, text) to anon, authenticated;
+
+-- Solo la usan track_workout y guest_track, que ya comprobaron de quién es el entrenamiento.
+-- Se da por hecho si vio al menos la mitad de los ejercicios en un mismo día y además:
+--   a) lo usó durante 10 minutos o más (de la primera a la última actividad), o
+--   b) abrió los videos (la mitad de los ejercicios, mínimo 2, o todos si hay menos) el día que tocaba o después.
+-- También se da por hecho si anotó pesos o resultados en al menos la mitad de los ejercicios.
+create or replace function public.record_activity(p_id uuid, p_seen jsonb, p_videos jsonb, p_day date)
+returns public.workouts
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  w public.workouts;
+  utc date := (now() at time zone 'UTC')::date;
+  day date := greatest(utc - 1, least(utc + 1, coalesce(p_day, utc)));
+  cur jsonb; seen jsonb; vids jsonb;
+  n int; total int; need int; logged int; mins numeric; ok boolean;
+begin
+  select * into w from public.workouts where id = p_id for update;
+  if w.kind = 'rest' then return w; end if;
+  if jsonb_typeof(p_seen) is distinct from 'array' then p_seen := '[]'; end if;
+  if jsonb_typeof(p_videos) is distinct from 'array' then p_videos := '[]'; end if;
+  cur := coalesce(w.activity #> array['days', day::text], '{}'::jsonb);
+
+  -- Solo cuentan ejercicios y videos que existen en este entrenamiento.
+  select coalesce(jsonb_agg(distinct x), '[]') into seen
+    from jsonb_array_elements_text(coalesce(cur->'s', '[]') || p_seen) x
+   where x in (select i->>'id' from jsonb_array_elements(w.items) i);
+  select coalesce(jsonb_agg(distinct x), '[]') into vids
+    from jsonb_array_elements_text(coalesce(cur->'v', '[]') || p_videos) x
+   where x in (
+     select i->>'id' || ':0' from jsonb_array_elements(w.items) i where coalesce(i->>'video_url', '') <> ''
+     union all
+     select i->>'id' || ':' || k from jsonb_array_elements(w.items) i,
+       generate_series(1, case when jsonb_typeof(i->'videos') = 'array' then jsonb_array_length(i->'videos') else 0 end) k);
+  select count(*), coalesce(sum((coalesce(i->>'video_url', '') <> '')::int
+           + case when jsonb_typeof(i->'videos') = 'array' then jsonb_array_length(i->'videos') else 0 end), 0)
+    into n, total from jsonb_array_elements(w.items) i;
+
+  cur := jsonb_build_object('a', coalesce(cur->>'a', now()::text), 'z', now()::text, 's', seen, 'v', vids);
+  need := ceil(n / 2.0);
+  mins := extract(epoch from now() - (cur->>'a')::timestamptz) / 60;
+  select count(*) into logged from jsonb_each(coalesce(w.results, '{}'::jsonb)) x
+   where jsonb_typeof(x.value) = 'object' and (trim(coalesce(x.value->>'text', '')) <> ''
+      or jsonb_path_exists(x.value, '$.sets[*].w ? (@ != "")'));
+  ok := (n > 0 and logged >= need) or jsonb_array_length(seen) >= need and (mins >= 10
+        or (total > 0 and day >= w.date and jsonb_array_length(vids) >= least(total, greatest(2, need))));
+
+  update public.workouts
+     set activity = activity
+           || jsonb_build_object('opened', coalesce(activity->>'opened', now()::text), 'last', now()::text)
+           || jsonb_build_object('days', coalesce(activity->'days', '{}'::jsonb) || jsonb_build_object(day::text, cur)),
+         completed_auto = completed_auto or (ok and completed_at is null and missed_at is null and not (activity ? 'off')),
+         completed_at   = case when ok and missed_at is null and not (activity ? 'off') then coalesce(completed_at, now()) else completed_at end
+   where id = p_id
+  returning * into w;
+  return w;
+end;
+$$;
+revoke all on function public.record_activity(uuid, jsonb, jsonb, date) from public, anon, authenticated;
+
+-- El entrenador no cuenta: si él abre el entrenamiento, no se registra nada.
+create or replace function public.track_workout(p_workout_id uuid, p_seen jsonb, p_videos jsonb, p_day date)
+returns jsonb
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  w public.workouts;
+begin
+  if not exists (select 1 from public.workouts where id = p_workout_id and client_id = auth.uid() and not draft) then
+    raise exception 'No autorizado';
+  end if;
+  w := public.record_activity(p_workout_id, p_seen, p_videos, p_day);
+  return jsonb_build_object('activity', w.activity, 'completed_at', w.completed_at, 'completed_auto', w.completed_auto);
+end;
+$$;
+revoke all on function public.track_workout(uuid, jsonb, jsonb, date) from public, anon;
+grant execute on function public.track_workout(uuid, jsonb, jsonb, date) to authenticated;
+
+create or replace function public.guest_track(p_token text, p_workout_id uuid, p_seen jsonb, p_videos jsonb, p_day date)
+returns jsonb
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  l public.guest_links;
+  w public.workouts;
+begin
+  l := public.guest_link_active(p_token);
+  if l.id is null then raise exception 'Este enlace ya no está activo.'; end if;
+  if not exists (select 1 from public.workouts where id = p_workout_id and client_id = l.client_id and not draft
+                   and date between l.start_date and l.end_date) then
+    raise exception 'No autorizado';
+  end if;
+  w := public.record_activity(p_workout_id, p_seen, p_videos, p_day);
+  return jsonb_build_object('activity', w.activity, 'completed_at', w.completed_at, 'completed_auto', w.completed_auto);
+end;
+$$;
+revoke all on function public.guest_track(text, uuid, jsonb, jsonb, date) from public;
+grant execute on function public.guest_track(text, uuid, jsonb, jsonb, date) to anon, authenticated;
+
+-- Marcar a mano manda sobre lo detectado. Quitar un "hecho" detectado hace que no se vuelva a detectar.
+create or replace function public.log_workout(
+  p_workout_id uuid,
+  p_results    jsonb,
+  p_comment    text,
+  p_completed  boolean
+)
+returns public.workouts
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  w public.workouts;
+begin
+  update public.workouts
+     set results        = coalesce(p_results, '{}'::jsonb),
+         client_comment = p_comment,
+         completed_at   = case when p_completed then coalesce(completed_at, now()) when completed_auto then completed_at else null end,
+         completed_auto = completed_auto and not coalesce(p_completed, false),
+         missed_at      = case when p_completed then null else missed_at end,
+         missed_reason  = case when p_completed then null else missed_reason end,
+         updated_at     = now()
+   where id = p_workout_id
+     and ((client_id = auth.uid() and not draft) or public.is_coach())
+  returning * into w;
+  if w.id is null then
+    raise exception 'No autorizado';
+  end if;
+  return w;
+end;
+$$;
+
+create or replace function public.set_workout_status(
+  p_workout_id uuid,
+  p_status     text,
+  p_reason     text default null
+)
+returns public.workouts
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  w public.workouts;
+begin
+  if p_status not in ('done', 'missed', 'clear') then
+    raise exception 'Estado no válido';
+  end if;
+  update public.workouts
+     set completed_at  = case when p_status = 'done' then coalesce(completed_at, now()) else null end,
+         missed_at     = case when p_status = 'missed' then coalesce(missed_at, now()) else null end,
+         missed_reason = case when p_status = 'missed' then nullif(trim(coalesce(p_reason, '')), '') else null end,
+         activity      = case when p_status = 'clear' and completed_auto then activity || '{"off": true}'::jsonb else activity end,
+         completed_auto = false,
+         updated_at    = now()
+   where id = p_workout_id
+     and ((client_id = auth.uid() and not draft) or public.is_coach())
+  returning * into w;
+  if w.id is null then
+    raise exception 'No autorizado';
+  end if;
+  return w;
+end;
+$$;
+
+create or replace function public.guest_log(
+  p_token text, p_workout_id uuid, p_results jsonb, p_comment text, p_completed boolean
+)
+returns jsonb
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  l public.guest_links;
+  w public.workouts;
+begin
+  l := public.guest_link_active(p_token);
+  if l.id is null then raise exception 'Este enlace ya no está activo.'; end if;
+  if pg_column_size(p_results) > 60000 or length(coalesce(p_comment, '')) > 4000 then
+    raise exception 'El texto es demasiado largo.';
+  end if;
+  update public.workouts
+     set results        = coalesce(p_results, '{}'::jsonb),
+         client_comment = nullif(trim(coalesce(p_comment, '')), ''),
+         completed_at   = case when p_completed then coalesce(completed_at, now()) when completed_auto then completed_at else null end,
+         completed_auto = completed_auto and not coalesce(p_completed, false),
+         missed_at      = case when p_completed then null else missed_at end,
+         missed_reason  = case when p_completed then null else missed_reason end,
+         updated_at     = now()
+   where id = p_workout_id and client_id = l.client_id and kind = 'workout' and not draft
+     and date between l.start_date and l.end_date
+  returning * into w;
+  if w.id is null then raise exception 'No autorizado'; end if;
+  return jsonb_build_object('id', w.id, 'results', w.results, 'client_comment', w.client_comment,
+    'completed_at', w.completed_at, 'completed_auto', w.completed_auto, 'missed_at', w.missed_at, 'missed_reason', w.missed_reason);
+end;
+$$;
+
+create or replace function public.guest_set_status(p_token text, p_workout_id uuid, p_status text, p_reason text default null)
+returns jsonb
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  l public.guest_links;
+  w public.workouts;
+begin
+  l := public.guest_link_active(p_token);
+  if l.id is null then raise exception 'Este enlace ya no está activo.'; end if;
+  if p_status not in ('done', 'missed', 'clear') then raise exception 'Estado no válido'; end if;
+  update public.workouts
+     set completed_at  = case when p_status = 'done' then coalesce(completed_at, now()) else null end,
+         missed_at     = case when p_status = 'missed' then coalesce(missed_at, now()) else null end,
+         missed_reason = case when p_status = 'missed' then left(nullif(trim(coalesce(p_reason, '')), ''), 200) else null end,
+         activity      = case when p_status = 'clear' and completed_auto then activity || '{"off": true}'::jsonb else activity end,
+         completed_auto = false,
+         updated_at    = now()
+   where id = p_workout_id and client_id = l.client_id and kind = 'workout' and not draft
+     and date between l.start_date and l.end_date
+  returning * into w;
+  if w.id is null then raise exception 'No autorizado'; end if;
+  return jsonb_build_object('id', w.id, 'results', w.results, 'client_comment', w.client_comment,
+    'completed_at', w.completed_at, 'completed_auto', w.completed_auto, 'missed_at', w.missed_at, 'missed_reason', w.missed_reason);
+end;
+$$;
+
+create or replace function public.guest_view(p_token text)
+returns jsonb
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  l public.guest_links;
+  nm text;
+begin
+  l := public.guest_link_active(p_token);
+  if l.id is null then
+    return jsonb_build_object('ok', false);
+  end if;
+  update public.guest_links set opened_count = opened_count + 1, last_opened_at = now() where id = l.id;
+  select split_part(trim(coalesce(full_name, '')), ' ', 1) into nm from public.profiles where id = l.client_id;
+  return jsonb_build_object(
+    'ok', true,
+    'name', nm,
+    'unit', (select unit from public.profiles where id = l.client_id),
+    'start_date', l.start_date,
+    'end_date', l.end_date,
+    'workouts', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', w.id, 'date', w.date, 'position', w.position, 'kind', w.kind, 'title', w.title,
+               'notes', w.notes, 'warmup', w.warmup, 'cooldown', w.cooldown, 'items', w.items,
+               'results', w.results, 'client_comment', w.client_comment, 'completed_at', w.completed_at, 'completed_auto', w.completed_auto, 'activity', w.activity,
+               'missed_at', w.missed_at, 'missed_reason', w.missed_reason)
+             order by w.date, w.position)
+        from public.workouts w
+       where w.client_id = l.client_id and not w.draft and w.date between l.start_date and l.end_date), '[]'::jsonb)
+  );
+end;
+$$;
+
+-- Equipo de cada cliente: body lo escribe el cliente o el entrenador; detected es la lista reconocida en las fotos.
+create table if not exists public.client_equipment (
+  client_id   uuid primary key references public.profiles(id) on delete cascade,
+  body        text not null default '' check (length(body) <= 6000),
+  detected    text not null default '' check (length(detected) <= 6000),
+  updated_at  timestamptz not null default now(),
+  detected_at timestamptz
+);
+alter table public.client_equipment enable row level security;
+revoke all on public.client_equipment from anon, authenticated;
+grant select on public.client_equipment to authenticated;
+drop policy if exists equipment_select on public.client_equipment;
+create policy equipment_select on public.client_equipment for select to authenticated
+  using (client_id = (select auth.uid()) or (select public.is_coach()));
+
+-- p_detected solo lo puede cambiar el entrenador; null = dejarlo como está.
+create or replace function public.save_equipment(p_client uuid, p_body text, p_detected text default null)
+returns public.client_equipment
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  e public.client_equipment;
+  coach boolean := public.is_coach();
+begin
+  if auth.uid() is null or (p_client <> auth.uid() and not coach) then raise exception 'No autorizado'; end if;
+  if not coach then p_detected := null; end if;
+  insert into public.client_equipment (client_id, body, detected, detected_at)
+  values (p_client, trim(coalesce(p_body, '')), trim(coalesce(p_detected, '')), case when p_detected is not null then now() end)
+  on conflict (client_id) do update
+     set body        = excluded.body,
+         detected    = case when p_detected is null then client_equipment.detected else excluded.detected end,
+         detected_at = case when p_detected is null or excluded.detected = client_equipment.detected then client_equipment.detected_at else now() end,
+         updated_at  = now()
+  returning * into e;
+  return e;
+end;
+$$;
+revoke all on function public.save_equipment(uuid, text, text) from public, anon;
+grant execute on function public.save_equipment(uuid, text, text) to authenticated;
+
+create or replace function public.give_client_access(p_offline uuid, p_account uuid)
+returns public.profiles
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  off public.profiles;
+  acc public.profiles;
+  fk  record;
+  left_over boolean;
+begin
+  if not public.is_coach() then
+    raise exception 'Solo el entrenador puede dar acceso.';
+  end if;
+  if p_offline = p_account then
+    raise exception 'La cuenta nueva y el cliente importado son el mismo.';
+  end if;
+
+  select * into off from public.profiles where id = p_offline for update;
+  if off.id is null or off.role <> 'client' or off.has_access then
+    raise exception 'Este cliente no existe o ya tiene acceso a la app.';
+  end if;
+
+  select * into acc from public.profiles where id = p_account for update;
+  if acc.id is null or acc.role <> 'client' or not acc.has_access
+     or not exists (select 1 from auth.users u where u.id = p_account) then
+    raise exception 'No encontré la cuenta nueva del cliente.';
+  end if;
+  -- Solo se une a una cuenta vacía, para no mezclar a dos clientes.
+  if exists (select 1 from public.workouts            where client_id = p_account)
+     or exists (select 1 from public.client_photos    where client_id = p_account)
+     or exists (select 1 from public.client_notes     where client_id = p_account)
+     or exists (select 1 from public.program_assignments where client_id = p_account) then
+    raise exception 'Ese correo ya pertenece a un cliente con datos en la app. Usa otro correo.';
+  end if;
+
+  delete from public.client_equipment where client_id = p_account and body = '' and detected = '';
+  update public.workouts            set client_id   = p_account where client_id   = p_offline;
+  update public.client_photos       set client_id   = p_account where client_id   = p_offline;
+  update public.client_photos       set uploaded_by = p_account where uploaded_by = p_offline;
+  update public.comments            set author_id   = p_account where author_id   = p_offline;
+  update public.client_notes        set client_id   = p_account where client_id   = p_offline;
+  update public.program_assignments set client_id   = p_account where client_id   = p_offline;
+  update public.guest_links         set client_id   = p_account where client_id   = p_offline;
+  update public.client_equipment    set client_id   = p_account where client_id   = p_offline;
+
+  -- Red de seguridad: si alguna tabla (también una que se agregue en el
+  -- futuro) todavía apunta al perfil viejo, se cancela todo en vez de borrar.
+  for fk in
+    select c.conrelid::regclass as tbl, a.attname as col
+      from pg_constraint c
+      join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
+     where c.contype = 'f' and c.confrelid = 'public.profiles'::regclass
+  loop
+    execute format('select exists (select 1 from %s where %I = $1)', fk.tbl, fk.col)
+      into left_over using p_offline;
+    if left_over then
+      raise exception 'Quedan datos del cliente en % (%). No se cambió nada.', fk.tbl, fk.col;
+    end if;
+  end loop;
+
+  update public.profiles
+     set full_name = coalesce(nullif(trim(off.full_name), ''), acc.full_name),
+         notes     = coalesce(off.notes, acc.notes),
+         unit      = coalesce(off.unit, acc.unit),
+         source    = off.source,
+         active    = true
+   where id = p_account
+  returning * into acc;
+
+  delete from public.profiles where id = p_offline;
+  return acc;
+end;
+$$;

@@ -2,6 +2,7 @@
 import { esc, today, addDays, fmtLong, fmtDateTime, toast, autoGrow, icon } from './util.js';
 import { bigCard, workoutSheet } from './workout-sheet.js';
 import { renderPhotos } from './photos.js';
+import { unitScreen } from './weights.js';
 
 const card = (w) => bigCard(w, `#/entreno/${esc(w.id)}`);
 const LOADING = '<div class="page client"><p class="muted">Cargando…</p></div>';
@@ -9,7 +10,18 @@ const HOME = '<a class="back big" href="#/">← Inicio</a>';
 // Puede adelantar o recuperar: ve los próximos 7 días y los de los últimos 7 que no registró.
 const AHEAD = 7, BEHIND = 7;
 
+// Pantalla de kilos o libras. Sale sola la primera vez y desde "Cambiar" en el inicio.
+function askUnit(ctx, view, then) {
+  view.innerHTML = unitScreen((ctx.profile.full_name || '').split(' ')[0], ctx.profile.unit);
+  view.querySelectorAll('[data-setunit]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await ctx.store.setUnit(b.dataset.setunit); ctx.profile.unit = b.dataset.setunit; await then(); window.scrollTo(0, 0); }
+    catch (err) { b.disabled = false; toast(err.message, 'err'); }
+  }));
+}
+
 export async function renderClientHome(ctx, view) {
+  if (!ctx.profile.unit) return askUnit(ctx, view, () => renderClientHome(ctx, view));
   view.innerHTML = LOADING;
   const t = today();
   const mine = await ctx.store.listWorkouts(ctx.profile.id, addDays(t, -BEHIND), addDays(t, AHEAD));
@@ -27,8 +39,10 @@ export async function renderClientHome(ctx, view) {
     <h2 class="sec">Próximos días</h2>
     ${next.length ? next.map(card).join('') : '<p class="muted">Tu entrenador aún no ha programado los próximos días.</p>'}
     <a class="btn block ghost big" href="#/historial">Ver entrenamientos anteriores</a>
-    <a class="btn block ghost big" href="#/fotos">${icon('cam', 20)} Fotos de tu equipo para tu entrenador</a>
+    <a class="btn block ghost big" href="#/fotos">${icon('cam', 20)} Tu equipo: fotos y lista</a>
+    <p class="muted center">${ctx.profile.unit === 'kg' ? 'Anotas tus pesos en kilos.' : 'Anotas tus pesos en libras.'} <button class="linkish" id="unit">Cambiar</button></p>
   </div>`;
+  view.querySelector('#unit').addEventListener('click', () => { askUnit(ctx, view, () => renderClientHome(ctx, view)); window.scrollTo(0, 0); });
 }
 
 // Todo el historial, del más reciente al más antiguo. Baja de a poco mientras se desplaza.
@@ -57,7 +71,7 @@ export async function renderClientHistory(ctx, view) {
 }
 
 export async function renderClientPhotos(ctx, view) {
-  view.innerHTML = `<div class="page client">${HOME}<h1>Fotos de tu equipo</h1><div id="ph"><p class="muted">Cargando…</p></div></div>`;
+  view.innerHTML = `<div class="page client">${HOME}<h1>Tu equipo</h1><div id="ph"><p class="muted">Cargando…</p></div></div>`;
   await renderPhotos(ctx, view.querySelector('#ph'), ctx.profile, { isClient: true });
 }
 
@@ -71,6 +85,7 @@ function threadHTML(list, itemId) {
 }
 
 export async function renderClientWorkout(ctx, view, id) {
+  if (!ctx.profile.unit) return askUnit(ctx, view, () => renderClientWorkout(ctx, view, id));
   view.innerHTML = LOADING;
   const [w, comments, history] = await Promise.all([
     ctx.store.getWorkout(id), ctx.store.listComments(id), ctx.store.listLogged(ctx.profile.id),
@@ -79,9 +94,11 @@ export async function renderClientWorkout(ctx, view, id) {
   const open = new Set(comments.map((c) => c.item_id).filter(Boolean)); // ejercicios con el hilo abierto
 
   workoutSheet(view, {
-    w, history, back: HOME,
+    w, history, unit: ctx.profile.unit, back: HOME,
     log: (results, comment, completed) => ctx.store.logWorkout(w.id, results, comment, completed),
     miss: (reason) => ctx.store.setStatus(w.id, 'missed', reason),
+    clear: () => ctx.store.setStatus(w.id, 'clear'),
+    track: (seen, videos, day) => ctx.store.trackWorkout(w.id, seen, videos, day),
     itemFoot: (it) => (open.has(it.id) ? threadHTML(comments.filter((c) => c.item_id === it.id), it.id)
       : `<button class="linkish cmt-open" data-open="${esc(it.id)}">💬 Comentar este ejercicio</button>`),
     comments: (comment) => `<section class="cblock"><h2>Comentarios para tu entrenador</h2>
