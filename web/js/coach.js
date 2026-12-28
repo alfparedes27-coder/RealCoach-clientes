@@ -2,7 +2,7 @@
 // cumplimiento, fotos), biblioteca y actividad.
 import {
   esc, today, addDays, startOfWeek, fmtShort, fmtDateTime, dayNum, monthName, youtubeSearchUrl, norm, matcher, initials,
-  doneRate, rateHTML, MISS_REASONS, toast, copyText, openModal, modalHead, confirmDialog, openVideoModal, wireMenus, listenWhile, icon, workoutStatus,
+  doneRate, rateHTML, MISS_REASONS, toast, copyText, openModal, modalHead, confirmDialog, openVideoModal, wireMenus, listenWhile, icon, workoutStatus, setTitle,
 } from './util.js';
 import { ls } from './ls.js';
 import { tr } from './i18n.js';
@@ -205,6 +205,7 @@ export async function renderClientArea(ctx, view, clientId, section, params) {
   ctx.cache.clients = clients;
   const client = clients.find((c) => c.id === clientId);
   if (!client) { view.innerHTML = `<div class="page"><p>No encontré a este cliente.</p><a class="btn" href="#/">Volver</a></div>`; return; }
+  if (view.isConnected) setTitle(client.full_name || client.email);
   const base = `#/cliente/${esc(clientId)}`;
   let tab = TABS.some((s) => s.key === (params.get('tab') || section)) ? (params.get('tab') || section) : '';
   let open = ls.get(RAIL_KEY) === '1';

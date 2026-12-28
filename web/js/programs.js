@@ -1,7 +1,7 @@
 // PROGRAMAS reutilizables — copia de "Programs" de TrueCoach:
 // lista (días, nombre, etiquetas, activos, Asignar a cliente, ⋯),
 // y cada programa con la misma parrilla del calendario (Semana N / Día N).
-import { esc, today, addDays, startOfWeek, fmtShort, norm, initials, toast, openModal, modalHead, confirmDialog, wireMenus, icon } from './util.js';
+import { esc, today, addDays, startOfWeek, fmtShort, norm, initials, toast, openModal, modalHead, confirmDialog, wireMenus, icon, setTitle } from './util.js';
 import { ls } from './ls.js';
 import { renderCalendar } from './calendar.js';
 
@@ -241,6 +241,7 @@ async function assignmentsDialog(ctx, program, onDone) {
 export async function renderProgram(ctx, view, id, params) {
   const program = await ctx.store.getProgram(id);
   if (!program) { view.innerHTML = '<div class="page"><p>Ese programa no existe.</p><a href="#/programas">← Programas</a></div>'; return; }
+  if (view.isConnected) setTitle(program.name);
   const trunc = ls.get('rc-truncate') === '1';
   view.innerHTML = `<div class="page wide program-page">
     <a class="back" href="#/programas">← Volver a Programas</a>

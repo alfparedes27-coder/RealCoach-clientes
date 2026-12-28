@@ -1,8 +1,8 @@
 // Real Coach — arranque, inicio de sesión y navegación.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
-import { esc, toast, themeBtn, dropOldListeners } from './util.js';
+import { esc, toast, themeBtn, dropOldListeners, setTitle } from './util.js';
 import { ls, ss } from './ls.js';
-import { initI18n, getLang, setLang, hasLangChoice } from './i18n.js';
+import { initI18n, getLang, setLang, hasLangChoice, tr } from './i18n.js';
 
 // Cada parte de la app se descarga solo cuando hace falta: un cliente no baja lo del
 // entrenador ni el modo demo. Si el archivo ya no existe porque se acaba de publicar
@@ -99,6 +99,8 @@ async function route() {
   ls.set('rc-role', isCoach ? 'coach' : 'client'); // index.html lo usa para ir bajando esa parte desde el inicio
   const view = shell();
   const { parts: [page, id, section], params } = parseHash();
+  // Con un cliente o un programa abierto, cada pantalla pone su nombre al cargarlo.
+  setTitle(!isCoach || id ? '' : tr({ biblioteca: 'Biblioteca', programas: 'Programas', actividad: 'Actividad', importar: 'Importar' }[page] || 'Clientes'));
   try {
     if (isCoach) {
       if (page === 'programas') await (await load(parts.programs)).renderPrograms(ctx, view, params);
@@ -128,6 +130,7 @@ const errorBox = (title, err) => `<div class="page"><div class="error-box"><h2>$
   <button class="btn" onclick="location.reload()">Reintentar</button></div></div>`;
 
 function renderLogin(errorMsg = '', email = '') {
+  setTitle();
   const demo = ctx.store.mode === 'demo';
   app.innerHTML = `<div class="login">
     <div class="login-card">

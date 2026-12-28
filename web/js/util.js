@@ -11,6 +11,9 @@ export const uid = () =>
 export const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 export const initials = (name) => (name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join('');
 
+// Nombre de la pestaña del navegador: primero lo que la distingue ("Selene Lopez | Real Coach").
+export const setTitle = (t = '') => { document.title = t ? `${t} | Real Coach` : 'Real Coach'; };
+
 // ---------- Fechas (siempre como texto AAAA-MM-DD, en hora local) ----------
 const pad = (n) => String(n).padStart(2, '0');
 export const toDateStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
