@@ -924,6 +924,18 @@ body.dark .ac-list { background: #2a2733; border-color: #4a4458; }
 .equip { display: grid; gap: .6rem; margin-bottom: 1rem; }
 .equip textarea { width: 100%; }
 .equip .btn { justify-self: start; }
+.eq-list { margin-bottom: 1.2rem; }
+.eq-list h3 { margin: 0 0 .5rem; }
+.eq-add textarea { width: 100%; }
+.eq-btns { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .4rem; }
+.eq-rows { margin-top: .7rem; }
+.eq-row { display: grid; grid-template-columns: 40px 1fr 40px; align-items: center; border-bottom: 1px solid var(--line); }
+.eq-row button { min-height: 40px; border: 0; background: none; color: var(--muted); font-weight: 700; cursor: pointer; }
+.eq-row .eq-has { color: #37b88f; }
+.eq-row.no .eq-has { color: #f24f3d; }
+.eq-row input { width: 100%; min-width: 0; border-color: transparent; background: none; }
+.eq-row input:focus { border-color: var(--line); }
+.eq-row.no input { text-decoration: line-through; color: var(--muted); }
 .chip.opened { background: var(--amber-bg); color: var(--amber); }
 .big-card.st-opened { border-left-color: var(--amber); }
 
